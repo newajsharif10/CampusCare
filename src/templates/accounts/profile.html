@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block title %}Responsibility profile · CampusCare{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-start gap-3 mb-4">
+    <div>
+        <p class="text-uppercase small fw-semibold text-primary mb-1">Responsibility-based profile</p>
+        <h1 class="h2 mb-1">
+            {% if user.get_full_name %}{{ user.get_full_name }}{% else %}{{ user.username }}{% endif %}
+        </h1>
+        <p class="text-body-secondary mb-0">{{ user.get_software_role_display }}</p>
+    </div>
+    <span class="badge {% if user.is_active %}text-bg-success{% else %}text-bg-secondary{% endif %}">
+        {% if user.is_active %}Active account{% else %}Inactive account{% endif %}
+    </span>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-5">
+        <section class="card h-100">
+            <div class="card-body">
+                <h2 class="h5">Account</h2>
+                <dl class="row mb-0">
+                    <dt class="col-sm-4">Username</dt>
+                    <dd class="col-sm-8">{{ user.username }}</dd>
+                    <dt class="col-sm-4">Email</dt>
+                    <dd class="col-sm-8">{{ user.email|default:"Not provided" }}</dd>
+                    <dt class="col-sm-4">Software role</dt>
+                    <dd class="col-sm-8">{{ user.get_software_role_display }}</dd>
+                </dl>
+            </div>
+        </section>
+    </div>
+    <div class="col-lg-7">
+        <section class="card h-100">
+            <div class="card-body">
+                <h2 class="h5">Active responsibilities</h2>
+                {% if assignments %}
+                    <div class="list-group list-group-flush">
+                        {% for assignment in assignments %}
+                            <div class="list-group-item px-0">
+                                <div class="fw-semibold">{{ assignment.get_capacity_display }}</div>
+                                <div>{{ assignment.scope.name }}</div>
+                                <small class="text-body-secondary">
+                                    {{ assignment.scope.get_scope_type_display }} · Since {{ assignment.starts_at|date:"M j, Y" }}
+                                </small>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <p class="text-body-secondary mb-0">
+                        No active responsibility assignment applies to this account.
+                    </p>
+                {% endif %}
+            </div>
+        </section>
+    </div>
+</div>
+{% endblock %}
