@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block title %}Report an Issue | CampusCare{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <div>
+                <h1 class="h2 mb-1">Report a maintenance issue</h1>
+                <p class="text-body-secondary mb-0">The report starts as Submitted and does not create authorized maintenance work.</p>
+            </div>
+            <a class="btn btn-outline-secondary" href="{% url 'maintenance:request-list' %}">Back</a>
+        </div>
+        <form method="post" enctype="multipart/form-data" class="card card-body shadow-sm">
+            {% csrf_token %}
+            {% if form.non_field_errors %}
+                <div class="alert alert-warning">{{ form.non_field_errors }}</div>
+            {% endif %}
+            {% for field in form %}
+                {% if field.name == "confirm_duplicate" %}
+                    <div class="form-check mb-3">
+                        {{ field }}
+                        <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                        {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+                        {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                    </div>
+                {% else %}
+                    <div class="mb-3">
+                        <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}</label>
+                        {{ field }}
+                        {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+                        {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                    </div>
+                {% endif %}
+            {% endfor %}
+            <button class="btn btn-primary align-self-start" type="submit">Submit Maintenance Request</button>
+        </form>
+    </div>
+</div>
+{% endblock %}

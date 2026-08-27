@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+
+{% block title %}Maintenance Requests | CampusCare{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h2 mb-1">Maintenance Requests</h1>
+        <p class="text-body-secondary mb-0">Reported issues awaiting or completing coordinator review.</p>
+    </div>
+    {% if can_submit %}
+        <a class="btn btn-primary" href="{% url 'maintenance:request-create' %}">Report an issue</a>
+    {% endif %}
+</div>
+
+<form method="get" class="card card-body mb-4">
+    <div class="row g-3 align-items-end">
+        <div class="col-lg-4">
+            <label class="form-label" for="id_q">Search</label>
+            <input class="form-control" id="id_q" name="q" value="{{ request.GET.q }}" placeholder="Reference, title{% if show_requester %}, or requester{% endif %}">
+        </div>
+        <div class="col-md-4 col-lg-2">
+            <label class="form-label" for="id_status">Status</label>
+            <select class="form-select" id="id_status" name="status">
+                <option value="">All statuses</option>
+                {% for value, label in request_statuses %}
+                    <option value="{{ value }}" {% if request.GET.status == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-4 col-lg-2">
+            <label class="form-label" for="id_facility">Facility</label>
+            <select class="form-select" id="id_facility" name="facility">
+                <option value="">All facilities</option>
+                {% for facility in facility_options %}
+                    <option value="{{ facility.code }}" {% if request.GET.facility == facility.code %}selected{% endif %}>{{ facility }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-4 col-lg-2">
+            <label class="form-label" for="id_category">Category</label>
+            <select class="form-select" id="id_category" name="category">
+                <option value="">All categories</option>
+                {% for category in category_options %}
+                    <option value="{{ category.pk }}" {% if request.GET.category == category.pk|stringformat:"s" %}selected{% endif %}>{{ category.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-6 col-lg-2">
+            <label class="form-label" for="id_submitted_on">Submitted on</label>
+            <input class="form-control" type="date" id="id_submitted_on" name="submitted_on" value="{{ request.GET.submitted_on }}">
+        </div>
+        <div class="col-12 d-flex gap-2">
+            <button class="btn btn-outline-primary" type="submit">Apply filters</button>
+            <a class="btn btn-outline-secondary" href="{% url 'maintenance:request-list' %}">Clear</a>
+        </div>
+    </div>
+</form>
+
+<div class="card shadow-sm">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Reference</th>
+                    <th>Issue</th>
+                    <th>Facility</th>
+                    <th>Status</th>
+                    {% if show_requester %}<th>Requester</th>{% endif %}
+                    <th>Submitted</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in maintenance_requests %}
+                    <tr>
+                        <td><a href="{{ item.get_absolute_url }}">MR-{{ item.reference }}</a></td>
+                        <td>{{ item.title }}</td>
+                        <td>{{ item.facility.name }}</td>
+                        <td><span class="badge text-bg-secondary">{{ item.get_status_display }}</span></td>
+                        {% if show_requester %}<td>{{ item.requester.username }}</td>{% endif %}
+                        <td>{{ item.submitted_at|date:"Y-m-d H:i" }}</td>
+                    </tr>
+                {% empty %}
+                    <tr><td colspan="6" class="text-center text-body-secondary py-4">No authorized requests match these filters.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% if is_paginated %}
+    <nav class="mt-4" aria-label="Maintenance Request pages">
+        <ul class="pagination justify-content-center">
+            {% if page_obj.has_previous %}
+                <li class="page-item"><a class="page-link" href="?page={{ page_obj.previous_page_number }}&q={{ request.GET.q|urlencode }}&status={{ request.GET.status|urlencode }}&facility={{ request.GET.facility|urlencode }}&category={{ request.GET.category|urlencode }}&submitted_on={{ request.GET.submitted_on|urlencode }}">Previous</a></li>
+            {% endif %}
+            <li class="page-item disabled"><span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span></li>
+            {% if page_obj.has_next %}
+                <li class="page-item"><a class="page-link" href="?page={{ page_obj.next_page_number }}&q={{ request.GET.q|urlencode }}&status={{ request.GET.status|urlencode }}&facility={{ request.GET.facility|urlencode }}&category={{ request.GET.category|urlencode }}&submitted_on={{ request.GET.submitted_on|urlencode }}">Next</a></li>
+            {% endif %}
+        </ul>
+    </nav>
+{% endif %}
+{% endblock %}

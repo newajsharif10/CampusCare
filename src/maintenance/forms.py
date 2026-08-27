@@ -1,0 +1,139 @@
+"""Safe request-submission, review, and category forms."""
+
+from pathlib import Path
+
+from django import forms
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import FileExtensionValidator
+
+from facilities.models import Asset, Facility
+from facilities.permissions import assets_visible_to, facilities_visible_to
+
+from .models import MaintenanceCategory, MaintenanceRequest
+
+
+class BootstrapFormMixin:
+    def apply_bootstrap_classes(self):
+        for field in self.fields.values():
+            if isinstance(field.widget, forms.CheckboxInput):
+                field.widget.attrs["class"] = "form-check-input"
+            elif isinstance(field.widget, forms.Select):
+                field.widget.attrs["class"] = "form-select"
+            else:
+                field.widget.attrs["class"] = "form-control"
+
+
+class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
+    evidence = forms.FileField(
+        required=False,
+        help_text="Optional JPG, PNG, or WebP image; maximum 5 MB.",
+        validators=[
+            FileExtensionValidator(
+                allowed_extensions=settings.MAINTENANCE_EVIDENCE_ALLOWED_EXTENSIONS
+            )
+        ],
+    )
+    confirm_duplicate = forms.BooleanField(
+        required=False,
+        label="Submit anyway if an active request already exists for this Asset",
+        help_text="Leave unchecked unless the form warns you about a possible duplicate.",
+    )
+
+    class Meta:
+        model = MaintenanceRequest
+        fields = (
+            "facility",
+            "asset",
+            "category",
+            "requester_urgency",
+            "title",
+            "description",
+        )
+        widgets = {"description": forms.Textarea(attrs={"rows": 5})}
+
+    def __init__(self, *args, user, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        self.fields["facility"].queryset = facilities_visible_to(user).filter(
+            is_active=True
+        )
+        self.fields["asset"].queryset = assets_visible_to(user).select_related(
+            "facility", "category"
+        )
+        self.fields["category"].queryset = MaintenanceCategory.objects.filter(
+            is_active=True
+        )
+        self.fields["asset"].required = False
+        self.apply_bootstrap_classes()
+
+    def clean_evidence(self):
+        evidence = self.cleaned_data.get("evidence")
+        if not evidence:
+            return evidence
+
+        if evidence.size > settings.MAINTENANCE_EVIDENCE_MAX_BYTES:
+            raise ValidationError(
+                "The image exceeds the configured upload-size limit."
+            )
+
+        allowed_mimes = set(settings.MAINTENANCE_EVIDENCE_ALLOWED_MIME_TYPES)
+        if evidence.content_type not in allowed_mimes:
+            raise ValidationError("Upload a JPG, PNG, or WebP image.")
+
+        header = evidence.read(16)
+        evidence.seek(0)
+        extension = Path(evidence.name).suffix.lower()
+        signatures = {
+            ".jpg": header.startswith(b"\xff\xd8\xff"),
+            ".jpeg": header.startswith(b"\xff\xd8\xff"),
+            ".png": header.startswith(b"\x89PNG\r\n\x1a\n"),
+            ".webp": header.startswith(b"RIFF") and header[8:12] == b"WEBP",
+        }
+        if not signatures.get(extension, False):
+            raise ValidationError("The uploaded content is not a valid supported image.")
+        return evidence
+
+    def clean(self):
+        cleaned_data = super().clean()
+        facility = cleaned_data.get("facility")
+        asset = cleaned_data.get("asset")
+        if asset and facility and asset.facility_id != facility.pk:
+            self.add_error(
+                "asset",
+                "The selected Asset does not belong to the selected Facility.",
+            )
+        if asset and not cleaned_data.get("confirm_duplicate"):
+            duplicate_exists = MaintenanceRequest.objects.filter(
+                asset=asset,
+                status__in=MaintenanceRequest.ACTIVE_ASSET_REQUEST_STATUSES,
+            ).exists()
+            if duplicate_exists:
+                raise ValidationError(
+                    "This Asset already has an active Maintenance Request. "
+                    "Review it first, or select the confirmation checkbox to submit anyway."
+                )
+        return cleaned_data
+
+
+class RejectMaintenanceRequestForm(BootstrapFormMixin, forms.Form):
+    rejection_reason = forms.CharField(
+        label="Rejection reason",
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apply_bootstrap_classes()
+
+
+class MaintenanceCategoryForm(BootstrapFormMixin, forms.ModelForm):
+    class Meta:
+        model = MaintenanceCategory
+        fields = ("code", "name", "description")
+        widgets = {"description": forms.Textarea(attrs={"rows": 3})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apply_bootstrap_classes()

@@ -18,10 +18,14 @@
                     <a class="btn btn-outline-primary btn-sm" href="{% url 'accounts:profile' %}">Profile</a>
                     <a class="btn btn-outline-primary btn-sm" href="{% url 'facilities:facility-list' %}">Facilities</a>
                     <a class="btn btn-outline-primary btn-sm" href="{% url 'facilities:asset-list' %}">Assets</a>
+                    {% if user.software_role != "maintenance_technician" %}
+                        <a class="btn btn-outline-primary btn-sm" href="{% url 'maintenance:request-list' %}">Maintenance requests</a>
+                    {% endif %}
                     {% if user.is_campuscare_administrator %}
                         <a class="btn btn-outline-primary btn-sm" href="{% url 'accounts:responsibility-list' %}">Responsibilities</a>
                         <a class="btn btn-outline-primary btn-sm" href="{% url 'facilities:category-list' %}">Categories</a>
                         <a class="btn btn-outline-primary btn-sm" href="{% url 'facilities:binding-list' %}">Scope bindings</a>
+                        <a class="btn btn-outline-primary btn-sm" href="{% url 'maintenance:category-list' %}">Maintenance categories</a>
                     {% endif %}
                     <form method="post" action="{% url 'logout' %}">
                         {% csrf_token %}
