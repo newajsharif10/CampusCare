@@ -16,8 +16,12 @@
                 {% if user.is_authenticated %}
                     <span class="text-body-secondary">{{ user.username }}</span>
                     <a class="btn btn-outline-primary btn-sm" href="{% url 'accounts:profile' %}">Profile</a>
+                    <a class="btn btn-outline-primary btn-sm" href="{% url 'facilities:facility-list' %}">Facilities</a>
+                    <a class="btn btn-outline-primary btn-sm" href="{% url 'facilities:asset-list' %}">Assets</a>
                     {% if user.is_campuscare_administrator %}
                         <a class="btn btn-outline-primary btn-sm" href="{% url 'accounts:responsibility-list' %}">Responsibilities</a>
+                        <a class="btn btn-outline-primary btn-sm" href="{% url 'facilities:category-list' %}">Categories</a>
+                        <a class="btn btn-outline-primary btn-sm" href="{% url 'facilities:binding-list' %}">Scope bindings</a>
                     {% endif %}
                     <form method="post" action="{% url 'logout' %}">
                         {% csrf_token %}

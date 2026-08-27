@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+
+{% block title %}Facility scope bindings · CampusCare{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4"><div><p class="text-uppercase small fw-semibold text-primary mb-1">Authorization boundary configuration</p><h1 class="h2 mb-0">Facility scope bindings</h1></div><a class="btn btn-primary" href="{% url 'facilities:binding-create' %}">New binding</a></div>
+<div class="alert alert-info">Bindings authorize only the explicitly linked facility. Child facilities require their own binding.</div>
+<div class="table-responsive"><table class="table align-middle bg-white border"><thead><tr><th>Responsibility scope</th><th>Facility</th><th>Status</th><th></th></tr></thead><tbody>
+{% for binding in bindings %}<tr><td>{{ binding.responsibility_scope.name }}</td><td>{{ binding.facility.code }} · {{ binding.facility.name }}</td><td>{% if binding.is_active %}Active{% else %}Inactive / retained{% endif %}</td><td class="text-end">{% if binding.is_active %}<form method="post" action="{% url 'facilities:binding-deactivate' binding.pk %}">{% csrf_token %}<button class="btn btn-outline-danger btn-sm" type="submit">Deactivate</button></form>{% endif %}</td></tr>{% empty %}<tr><td class="text-center text-body-secondary py-4" colspan="4">No facility scope bindings exist.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}
