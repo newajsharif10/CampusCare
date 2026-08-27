@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block title %}{{ asset.asset_code }} · CampusCare{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-start gap-3 mb-4">
+    <div><p class="text-uppercase small fw-semibold text-primary mb-1">{{ asset.asset_code }}</p><h1 class="h2 mb-1">{{ asset.name }}</h1><p class="text-body-secondary mb-0">{{ asset.category.name }} · {{ asset.get_status_display }}</p></div>
+    {% if can_manage %}<div class="d-flex gap-2"><a class="btn btn-outline-primary" href="{% url 'facilities:asset-update' asset.asset_code %}">Edit</a><form method="post" action="{% url 'facilities:asset-toggle-active' asset.asset_code %}">{% csrf_token %}<button class="btn btn-outline-{% if asset.is_active %}danger{% else %}success{% endif %}" type="submit">{% if asset.is_active %}Deactivate{% else %}Activate{% endif %}</button></form></div>{% endif %}
+</div>
+
+<div class="card"><div class="card-body"><dl class="row mb-0">
+    <dt class="col-sm-3">Facility</dt><dd class="col-sm-9"><a href="{{ asset.facility.get_absolute_url }}">{{ asset.facility.name }}</a></dd>
+    <dt class="col-sm-3">Category</dt><dd class="col-sm-9">{{ asset.category.name }}</dd>
+    <dt class="col-sm-3">Status</dt><dd class="col-sm-9">{{ asset.get_status_display }}</dd>
+    <dt class="col-sm-3">Record state</dt><dd class="col-sm-9">{% if asset.is_active %}Active{% else %}Inactive / retained{% endif %}</dd>
+    {% if show_internal %}
+        <dt class="col-sm-3">Manufacturer</dt><dd class="col-sm-9">{{ asset.manufacturer|default:"Not provided" }}</dd>
+        <dt class="col-sm-3">Model</dt><dd class="col-sm-9">{{ asset.model_number|default:"Not provided" }}</dd>
+        <dt class="col-sm-3">Serial number</dt><dd class="col-sm-9">{{ asset.serial_number|default:"Not provided" }}</dd>
+        <dt class="col-sm-3">Installed</dt><dd class="col-sm-9">{{ asset.installed_on|default:"Not provided" }}</dd>
+    {% endif %}
+</dl>{% if asset.description %}<p class="mt-3 mb-0">{{ asset.description }}</p>{% endif %}</div></div>
+
+<section class="mt-4"><h2 class="h5">QR-ready lookup target</h2><p class="text-body-secondary">A future QR code may encode this stable, authorization-preserving asset route.</p><code>{{ qr_target }}</code></section>
+{% endblock %}

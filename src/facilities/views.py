@@ -1,0 +1,342 @@
+"""Scoped Facility and Asset pages for CampusCare v0.3."""
+
+from django.contrib import messages
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import ValidationError
+from django.db.models import Q
+from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse_lazy
+from django.views import View
+from django.views.generic import CreateView, DetailView, ListView, UpdateView
+
+from .forms import (
+    AssetCategoryForm,
+    AssetForm,
+    FacilityForm,
+    FacilityScopeBindingForm,
+)
+from .models import Asset, AssetCategory, Facility, FacilityScopeBinding
+from .permissions import (
+    FacilityAdministratorRequiredMixin,
+    assets_visible_to,
+    can_manage_facility_registry,
+    facilities_visible_to,
+)
+
+
+def validation_message(error):
+    return " ".join(error.messages)
+
+
+class PageTitleMixin:
+    page_title = ""
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["page_title"] = self.page_title
+        return context
+
+
+class FacilityListView(LoginRequiredMixin, ListView):
+    model = Facility
+    template_name = "facilities/facility_list.html"
+    context_object_name = "facilities"
+
+    def get_queryset(self):
+        queryset = facilities_visible_to(self.request.user).select_related("parent")
+        query = self.request.GET.get("q", "").strip()
+        facility_type = self.request.GET.get("type", "").strip()
+        if query:
+            queryset = queryset.filter(
+                Q(name__icontains=query) | Q(code__icontains=query)
+            )
+        if facility_type in Facility.FacilityType.values:
+            queryset = queryset.filter(facility_type=facility_type)
+        return queryset
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        visible_parent_ids = set(
+            facilities_visible_to(self.request.user).values_list("pk", flat=True)
+        )
+        for facility in context["facilities"]:
+            facility.display_parent = (
+                facility.parent if facility.parent_id in visible_parent_ids else None
+            )
+        context["facility_types"] = Facility.FacilityType.choices
+        context["can_manage"] = can_manage_facility_registry(self.request.user)
+        return context
+
+
+class FacilityDetailView(LoginRequiredMixin, DetailView):
+    model = Facility
+    slug_field = "code"
+    slug_url_kwarg = "code"
+    template_name = "facilities/facility_detail.html"
+
+    def get_queryset(self):
+        return facilities_visible_to(self.request.user).select_related("parent")
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        visible_facilities = facilities_visible_to(self.request.user)
+        context["visible_parent"] = (
+            self.object.parent
+            if self.object.parent_id
+            and visible_facilities.filter(pk=self.object.parent_id).exists()
+            else None
+        )
+        context["children"] = visible_facilities.filter(parent=self.object)
+        context["assets"] = assets_visible_to(self.request.user).filter(
+            facility=self.object
+        )
+        context["can_manage"] = can_manage_facility_registry(self.request.user)
+        context["show_internal"] = (
+            self.request.user.software_role != self.request.user.SoftwareRole.REQUESTER
+        )
+        return context
+
+
+class FacilityCreateView(
+    FacilityAdministratorRequiredMixin,
+    PageTitleMixin,
+    CreateView,
+):
+    model = Facility
+    form_class = FacilityForm
+    template_name = "facilities/model_form.html"
+    page_title = "Create facility"
+
+    def form_valid(self, form):
+        messages.success(self.request, "Facility created.")
+        return super().form_valid(form)
+
+
+class FacilityUpdateView(
+    FacilityAdministratorRequiredMixin,
+    PageTitleMixin,
+    UpdateView,
+):
+    model = Facility
+    form_class = FacilityForm
+    slug_field = "code"
+    slug_url_kwarg = "code"
+    template_name = "facilities/model_form.html"
+    page_title = "Edit facility"
+
+    def form_valid(self, form):
+        messages.success(self.request, "Facility updated.")
+        return super().form_valid(form)
+
+
+class FacilityToggleActiveView(FacilityAdministratorRequiredMixin, View):
+    def post(self, request, code):
+        facility = get_object_or_404(Facility, code=code)
+        try:
+            if facility.is_active:
+                facility.deactivate()
+                messages.success(request, "Facility deactivated.")
+            else:
+                facility.activate()
+                messages.success(request, "Facility activated.")
+        except ValidationError as error:
+            messages.error(request, validation_message(error))
+        return redirect(facility)
+
+
+class AssetListView(LoginRequiredMixin, ListView):
+    model = Asset
+    template_name = "facilities/asset_list.html"
+    context_object_name = "assets"
+
+    def get_queryset(self):
+        queryset = assets_visible_to(self.request.user).select_related(
+            "category", "facility"
+        )
+        query = self.request.GET.get("q", "").strip()
+        category = self.request.GET.get("category", "").strip()
+        facility = self.request.GET.get("facility", "").strip()
+        status = self.request.GET.get("status", "").strip()
+        if query:
+            queryset = queryset.filter(
+                Q(asset_code__icontains=query)
+                | Q(name__icontains=query)
+                | Q(serial_number__icontains=query)
+            )
+        if category.isdigit():
+            queryset = queryset.filter(category_id=category)
+        if facility:
+            queryset = queryset.filter(facility__code=facility)
+        if status in Asset.Status.values:
+            queryset = queryset.filter(status=status)
+        return queryset
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        visible_assets = assets_visible_to(self.request.user)
+        context["categories"] = AssetCategory.objects.filter(
+            assets__in=visible_assets
+        ).distinct()
+        context["facility_options"] = facilities_visible_to(self.request.user)
+        context["asset_statuses"] = Asset.Status.choices
+        context["can_manage"] = can_manage_facility_registry(self.request.user)
+        return context
+
+
+class AssetDetailView(LoginRequiredMixin, DetailView):
+    model = Asset
+    slug_field = "asset_code"
+    slug_url_kwarg = "asset_code"
+    template_name = "facilities/asset_detail.html"
+
+    def get_queryset(self):
+        return assets_visible_to(self.request.user).select_related(
+            "category", "facility"
+        )
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["can_manage"] = can_manage_facility_registry(self.request.user)
+        context["show_internal"] = (
+            self.request.user.software_role != self.request.user.SoftwareRole.REQUESTER
+        )
+        context["qr_target"] = self.request.build_absolute_uri(
+            self.object.get_absolute_url()
+        )
+        return context
+
+
+class AssetCreateView(
+    FacilityAdministratorRequiredMixin,
+    PageTitleMixin,
+    CreateView,
+):
+    model = Asset
+    form_class = AssetForm
+    template_name = "facilities/model_form.html"
+    page_title = "Register asset"
+
+    def form_valid(self, form):
+        messages.success(self.request, "Asset registered.")
+        return super().form_valid(form)
+
+
+class AssetUpdateView(
+    FacilityAdministratorRequiredMixin,
+    PageTitleMixin,
+    UpdateView,
+):
+    model = Asset
+    form_class = AssetForm
+    slug_field = "asset_code"
+    slug_url_kwarg = "asset_code"
+    template_name = "facilities/model_form.html"
+    page_title = "Edit asset"
+
+    def form_valid(self, form):
+        messages.success(self.request, "Asset updated.")
+        return super().form_valid(form)
+
+
+class AssetToggleActiveView(FacilityAdministratorRequiredMixin, View):
+    def post(self, request, asset_code):
+        asset = get_object_or_404(Asset, asset_code=asset_code)
+        try:
+            if asset.is_active:
+                asset.deactivate()
+                messages.success(request, "Asset deactivated.")
+            else:
+                asset.activate()
+                messages.success(request, "Asset activated.")
+        except ValidationError as error:
+            messages.error(request, validation_message(error))
+        return redirect(asset)
+
+
+class AssetCategoryListView(FacilityAdministratorRequiredMixin, ListView):
+    model = AssetCategory
+    template_name = "facilities/asset_category_list.html"
+    context_object_name = "categories"
+
+
+class AssetCategoryCreateView(
+    FacilityAdministratorRequiredMixin,
+    PageTitleMixin,
+    CreateView,
+):
+    model = AssetCategory
+    form_class = AssetCategoryForm
+    template_name = "facilities/model_form.html"
+    page_title = "Create asset category"
+    success_url = reverse_lazy("facilities:category-list")
+
+    def form_valid(self, form):
+        messages.success(self.request, "Asset category created.")
+        return super().form_valid(form)
+
+
+class AssetCategoryUpdateView(
+    FacilityAdministratorRequiredMixin,
+    PageTitleMixin,
+    UpdateView,
+):
+    model = AssetCategory
+    form_class = AssetCategoryForm
+    template_name = "facilities/model_form.html"
+    page_title = "Edit asset category"
+    success_url = reverse_lazy("facilities:category-list")
+
+    def form_valid(self, form):
+        messages.success(self.request, "Asset category updated.")
+        return super().form_valid(form)
+
+
+class AssetCategoryToggleActiveView(FacilityAdministratorRequiredMixin, View):
+    def post(self, request, pk):
+        category = get_object_or_404(AssetCategory, pk=pk)
+        category.is_active = not category.is_active
+        try:
+            category.save()
+            messages.success(request, "Asset category status updated.")
+        except ValidationError as error:
+            messages.error(request, validation_message(error))
+        return redirect("facilities:category-list")
+
+
+class FacilityScopeBindingListView(FacilityAdministratorRequiredMixin, ListView):
+    model = FacilityScopeBinding
+    template_name = "facilities/facility_scope_binding_list.html"
+    context_object_name = "bindings"
+
+    def get_queryset(self):
+        return super().get_queryset().select_related(
+            "responsibility_scope", "facility"
+        )
+
+
+class FacilityScopeBindingCreateView(
+    FacilityAdministratorRequiredMixin,
+    PageTitleMixin,
+    CreateView,
+):
+    model = FacilityScopeBinding
+    form_class = FacilityScopeBindingForm
+    template_name = "facilities/model_form.html"
+    page_title = "Bind responsibility scope to facility"
+    success_url = reverse_lazy("facilities:binding-list")
+
+    def form_valid(self, form):
+        messages.success(self.request, "Facility scope binding created.")
+        return super().form_valid(form)
+
+
+class FacilityScopeBindingDeactivateView(
+    FacilityAdministratorRequiredMixin,
+    View,
+):
+    def post(self, request, pk):
+        binding = get_object_or_404(FacilityScopeBinding, pk=pk)
+        if binding.is_active:
+            binding.deactivate()
+            messages.success(request, "Facility scope binding deactivated.")
+        return redirect("facilities:binding-list")
