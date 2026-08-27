@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+
+{% block title %}Responsibility assignments · CampusCare{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <p class="text-uppercase small fw-semibold text-primary mb-1">Administrator / Facility Manager</p>
+        <h1 class="h2 mb-0">Responsibility assignments</h1>
+    </div>
+    <a class="btn btn-primary" href="{% url 'accounts:responsibility-create' %}">New assignment</a>
+</div>
+
+<div class="table-responsive">
+    <table class="table align-middle bg-white border">
+        <thead>
+            <tr>
+                <th>User</th>
+                <th>Capacity</th>
+                <th>Scope</th>
+                <th>Status</th>
+                <th>Assigned by</th>
+                <th><span class="visually-hidden">Actions</span></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for assignment in assignments %}
+                <tr>
+                    <td>{{ assignment.user.username }}</td>
+                    <td>{{ assignment.get_capacity_display }}</td>
+                    <td>
+                        {{ assignment.scope.name }}
+                        <div class="small text-body-secondary">{{ assignment.scope.get_scope_type_display }}</div>
+                    </td>
+                    <td>
+                        {% if assignment.is_current %}
+                            <span class="badge text-bg-success">Current</span>
+                        {% elif assignment.is_active %}
+                            <span class="badge text-bg-warning">Scheduled</span>
+                        {% else %}
+                            <span class="badge text-bg-secondary">Inactive</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ assignment.created_by|default:"Not recorded" }}</td>
+                    <td class="text-end">
+                        <a class="btn btn-outline-primary btn-sm" href="{% url 'accounts:responsibility-update' assignment.pk %}">Edit</a>
+                        {% if assignment.is_active %}
+                            <form class="d-inline" method="post" action="{% url 'accounts:responsibility-deactivate' assignment.pk %}">
+                                {% csrf_token %}
+                                <button class="btn btn-outline-danger btn-sm" type="submit">Deactivate</button>
+                            </form>
+                        {% endif %}
+                    </td>
+                </tr>
+            {% empty %}
+                <tr><td class="text-center text-body-secondary py-4" colspan="6">No responsibility assignments exist.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}
