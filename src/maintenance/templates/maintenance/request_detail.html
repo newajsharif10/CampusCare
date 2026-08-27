@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+
+{% block title %}MR-{{ maintenance_request.reference }} | CampusCare{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+    <div>
+        <div class="text-body-secondary small">MR-{{ maintenance_request.reference }}</div>
+        <h1 class="h2 mb-2">{{ maintenance_request.title }}</h1>
+        <span class="badge text-bg-secondary fs-6">{{ maintenance_request.get_status_display }}</span>
+    </div>
+    <a class="btn btn-outline-secondary" href="{% url 'maintenance:request-list' %}">Back to requests</a>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-8">
+        <section class="card shadow-sm mb-4">
+            <div class="card-body">
+                <h2 class="h5">Issue report</h2>
+                <dl class="row mb-0">
+                    <dt class="col-sm-4">Facility</dt><dd class="col-sm-8">{{ maintenance_request.facility }}</dd>
+                    <dt class="col-sm-4">Asset</dt><dd class="col-sm-8">{{ maintenance_request.asset|default:"No registered Asset selected" }}</dd>
+                    <dt class="col-sm-4">Category</dt><dd class="col-sm-8">{{ maintenance_request.category }}</dd>
+                    <dt class="col-sm-4">Urgency suggestion</dt><dd class="col-sm-8">{{ maintenance_request.get_requester_urgency_display }} <span class="text-body-secondary">(not official priority)</span></dd>
+                    {% if show_requester %}<dt class="col-sm-4">Requester</dt><dd class="col-sm-8">{{ maintenance_request.requester.username }}</dd>{% endif %}
+                    <dt class="col-sm-4">Description</dt><dd class="col-sm-8">{{ maintenance_request.description|linebreaksbr }}</dd>
+                </dl>
+            </div>
+        </section>
+
+        <section class="card shadow-sm mb-4">
+            <div class="card-body">
+                <h2 class="h5">Issue evidence</h2>
+                <ul class="mb-0">
+                    {% for attachment in maintenance_request.attachments.all %}
+                        <li><a href="{% url 'maintenance:attachment-view' attachment.pk %}">View requester image evidence</a> <span class="text-body-secondary">({{ attachment.uploaded_at|date:"Y-m-d H:i" }})</span></li>
+                    {% empty %}
+                        <li class="text-body-secondary">No image evidence was attached.</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </section>
+
+        {% if maintenance_request.status == "rejected" %}
+            <section class="alert alert-danger">
+                <h2 class="h5">Rejection reason</h2>
+                <p class="mb-0">{{ maintenance_request.rejection_reason|linebreaksbr }}</p>
+            </section>
+        {% elif maintenance_request.status == "approved" %}
+            <section class="alert alert-success mb-0">
+                Approved means this issue is eligible for future Work Order creation. No Work Order exists from this v0.4 action.
+            </section>
+        {% endif %}
+    </div>
+
+    <div class="col-lg-4">
+        <section class="card shadow-sm mb-4">
+            <div class="card-body">
+                <h2 class="h5">Status timeline</h2>
+                <ol class="mb-0">
+                    <li class="mb-2"><strong>Submitted</strong><br><span class="text-body-secondary">{{ maintenance_request.submitted_at|date:"Y-m-d H:i" }}</span></li>
+                    {% if maintenance_request.review_started_at %}
+                        <li class="mb-2"><strong>Under Review</strong><br><span class="text-body-secondary">{{ maintenance_request.review_started_at|date:"Y-m-d H:i" }}</span></li>
+                    {% endif %}
+                    {% if maintenance_request.reviewed_at %}
+                        <li><strong>{{ maintenance_request.get_status_display }}</strong><br><span class="text-body-secondary">{{ maintenance_request.reviewed_at|date:"Y-m-d H:i" }} by {{ maintenance_request.reviewed_by.username }}</span></li>
+                    {% endif %}
+                </ol>
+            </div>
+        </section>
+
+        {% if can_review and maintenance_request.status == "submitted" %}
+            <form method="post" action="{% url 'maintenance:request-start-review' maintenance_request.reference %}" class="card card-body shadow-sm">
+                {% csrf_token %}
+                <h2 class="h5">Coordinator review</h2>
+                <p>Begin accountable review of this in-scope request.</p>
+                <button class="btn btn-primary" type="submit">Start review</button>
+            </form>
+        {% elif can_review and maintenance_request.status == "under_review" %}
+            <section class="card card-body shadow-sm">
+                <h2 class="h5">Coordinator decision</h2>
+                <form method="post" action="{% url 'maintenance:request-approve' maintenance_request.reference %}" class="mb-4">
+                    {% csrf_token %}
+                    <button class="btn btn-success w-100" type="submit">Approve request</button>
+                </form>
+                <form method="post" action="{% url 'maintenance:request-reject' maintenance_request.reference %}">
+                    {% csrf_token %}
+                    <label class="form-label" for="{{ reject_form.rejection_reason.id_for_label }}">Rejection reason</label>
+                    {{ reject_form.rejection_reason }}
+                    <button class="btn btn-outline-danger w-100 mt-3" type="submit">Reject request</button>
+                </form>
+            </section>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

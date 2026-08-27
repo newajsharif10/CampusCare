@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "accounts",
     "facilities",
+    "maintenance",
 ]
 
 MIDDLEWARE = [
@@ -110,6 +111,18 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
+
+MEDIA_URL = "media/"
+MEDIA_ROOT = BASE_DIR / "media"
+MAINTENANCE_EVIDENCE_MAX_BYTES = int(
+    os.getenv("MAINTENANCE_EVIDENCE_MAX_BYTES", str(5 * 1024 * 1024))
+)
+MAINTENANCE_EVIDENCE_ALLOWED_MIME_TYPES = (
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+)
+MAINTENANCE_EVIDENCE_ALLOWED_EXTENSIONS = ("jpg", "jpeg", "png", "webp")
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
