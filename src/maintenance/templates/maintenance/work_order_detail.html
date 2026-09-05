@@ -10,11 +10,26 @@
         <span class="badge text-bg-primary fs-6">{{ work_order.get_status_display }}</span>
         {% if work_order.is_overdue %}<span class="badge text-bg-danger fs-6">Overdue</span>{% endif %}
     </div>
-    <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2">
         {% if can_assign %}<a class="btn btn-primary" href="{% url 'maintenance:work-order-assign' work_order.reference %}">Assign Technician</a>{% endif %}
+        {% if can_start %}
+            <form method="post" action="{% url 'maintenance:work-order-start' work_order.reference %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Start Work</button></form>
+        {% endif %}
+        {% if can_update_work %}
+            <a class="btn btn-outline-primary" href="{% url 'maintenance:work-order-details' work_order.reference %}">Diagnosis &amp; Work Details</a>
+            <a class="btn btn-outline-warning" href="{% url 'maintenance:work-order-hold' work_order.reference %}">Put On Hold</a>
+            <a class="btn btn-success" href="{% url 'maintenance:work-order-resolution' work_order.reference %}">Submit Resolution</a>
+        {% endif %}
+        {% if can_resume %}
+            <form method="post" action="{% url 'maintenance:work-order-resume' work_order.reference %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Resume Work</button></form>
+        {% endif %}
         <a class="btn btn-outline-secondary" href="{% url 'maintenance:work-order-list' %}">Back to Work Orders</a>
     </div>
 </div>
+
+{% if work_order.status == "verification_pending" %}
+<div class="alert alert-info">The Technician submitted this work for verification. Technician execution is now read-only; verification begins in a later increment.</div>
+{% endif %}
 
 <div class="row g-4">
     <div class="col-lg-8">
@@ -30,7 +45,48 @@
                 <dt class="col-sm-4">Requester urgency</dt><dd class="col-sm-8">{{ work_order.maintenance_request.get_requester_urgency_display }} <span class="text-body-secondary">(advisory only)</span></dd>
             </dl>
         </section>
+
+        <section class="card card-body shadow-sm mb-4">
+            <h2 class="h5">Technician maintenance record</h2>
+            <dl class="row mb-0">
+                <dt class="col-sm-4">Diagnosis</dt><dd class="col-sm-8">{{ work_order.diagnosis|default:"Not recorded"|linebreaksbr }}</dd>
+                <dt class="col-sm-4">Repair action</dt><dd class="col-sm-8">{{ work_order.repair_action|default:"Not recorded"|linebreaksbr }}</dd>
+                <dt class="col-sm-4">Materials used</dt><dd class="col-sm-8">{{ work_order.materials_used_note|default:"None recorded"|linebreaksbr }}</dd>
+            </dl>
+        </section>
+
+        <section class="card card-body shadow-sm mb-4">
+            <h2 class="h5">Progress notes</h2>
+            {% if can_update_work %}
+            <form method="post" action="{% url 'maintenance:work-order-note-add' work_order.reference %}" class="mb-3">
+                {% csrf_token %}
+                <label class="form-label" for="id_note">Add append-only progress note</label>
+                <textarea class="form-control" id="id_note" name="note" rows="3" required></textarea>
+                <button class="btn btn-outline-primary mt-2" type="submit">Add Note</button>
+            </form>
+            {% endif %}
+            <div class="list-group list-group-flush">
+                {% for note in work_order.maintenance_notes.all %}
+                <div class="list-group-item px-0"><div>{{ note.note|linebreaksbr }}</div><small class="text-body-secondary">{{ note.technician.username }} · {{ note.created_at|date:"Y-m-d H:i T" }}</small></div>
+                {% empty %}<p class="text-body-secondary mb-0">No progress notes recorded.</p>{% endfor %}
+            </div>
+        </section>
+
+        {% if work_order.resolution_summary %}
+        <section class="card card-body shadow-sm mb-4">
+            <h2 class="h5">Submitted resolution</h2>
+            <p>{{ work_order.resolution_summary|linebreaksbr }}</p>
+            <p class="small text-body-secondary">Submitted by {{ work_order.resolution_submitted_by.username }} on {{ work_order.resolution_submitted_at|date:"Y-m-d H:i T" }}</p>
+            <h3 class="h6">Resolution evidence</h3>
+            <ul class="mb-0">
+                {% for evidence in work_order.resolution_evidence.all %}
+                <li><a href="{% url 'maintenance:work-order-evidence-view' evidence.pk %}">View protected image evidence</a>{% if evidence.caption %} — {{ evidence.caption }}{% endif %}</li>
+                {% endfor %}
+            </ul>
+        </section>
+        {% endif %}
     </div>
+
     <div class="col-lg-4">
         <section class="card card-body shadow-sm mb-4">
             <h2 class="h5">Operational details</h2>
@@ -40,16 +96,18 @@
                 <dt>Assigned Technician</dt><dd>{{ work_order.assigned_technician.username|default:"Not assigned" }}</dd>
                 <dt>Created</dt><dd>{{ work_order.created_at|date:"Y-m-d H:i" }}</dd>
                 {% if work_order.assigned_at %}<dt>Assigned</dt><dd>{{ work_order.assigned_at|date:"Y-m-d H:i" }}</dd>{% endif %}
+                {% if work_order.started_at %}<dt>First started</dt><dd>{{ work_order.started_at|date:"Y-m-d H:i T" }}</dd>{% endif %}
+                {% if work_order.held_at %}<dt>Most recent hold</dt><dd>{{ work_order.held_at|date:"Y-m-d H:i T" }}</dd><dt>Hold reason</dt><dd>{{ work_order.hold_reason|linebreaksbr }}</dd>{% endif %}
             </dl>
         </section>
         {% if show_management %}
-            <section class="card card-body shadow-sm">
-                <h2 class="h5">Accountability</h2>
-                <dl class="mb-0">
-                    <dt>Created by</dt><dd>{{ work_order.created_by.username }}</dd>
-                    <dt>Assigned by</dt><dd>{{ work_order.assigned_by.username|default:"Not assigned" }}</dd>
-                </dl>
-            </section>
+        <section class="card card-body shadow-sm">
+            <h2 class="h5">Accountability</h2>
+            <dl class="mb-0">
+                <dt>Created by</dt><dd>{{ work_order.created_by.username }}</dd>
+                <dt>Assigned by</dt><dd>{{ work_order.assigned_by.username|default:"Not assigned" }}</dd>
+            </dl>
+        </section>
         {% endif %}
     </div>
 </div>

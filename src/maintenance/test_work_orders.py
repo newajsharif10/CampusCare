@@ -176,7 +176,16 @@ class WorkOrderArchitectureTests(WorkOrderTestBase):
         self.assertNotEqual(first.reference, second.reference)
         self.assertIn(str(first.reference), first.get_absolute_url())
         self.assertEqual(first.status, WorkOrder.Status.OPEN)
-        self.assertEqual(list(WorkOrder.Status.values), ["open", "assigned"])
+        self.assertEqual(
+            list(WorkOrder.Status.values),
+            [
+                "open",
+                "assigned",
+                "in_progress",
+                "on_hold",
+                "verification_pending",
+            ],
+        )
         self.assertEqual(
             list(WorkOrder.Priority.values), ["low", "medium", "high", "urgent"]
         )
@@ -620,18 +629,21 @@ class WorkOrderRoleVisibilityAndRegressionTests(WorkOrderTestBase):
         self.assertNotContains(response, other.maintenance_request.title)
         self.assertEqual(self.client.get(other.get_absolute_url()).status_code, 404)
 
-    def test_technician_cannot_see_unassigned_or_execute_later_workflow(self):
+    def test_technician_cannot_see_unassigned_and_later_states_stay_absent(self):
         open_work_order = self.create_work_order()
         self.client.force_login(self.technician)
         self.assertEqual(self.client.get(open_work_order.get_absolute_url()).status_code, 404)
-        self.assertEqual(list(WorkOrder.Status.values), ["open", "assigned"])
-        for forbidden in (
-            "in_progress",
-            "on_hold",
-            "verification_pending",
-            "closed",
-            "reopened",
-        ):
+        self.assertEqual(
+            list(WorkOrder.Status.values),
+            [
+                "open",
+                "assigned",
+                "in_progress",
+                "on_hold",
+                "verification_pending",
+            ],
+        )
+        for forbidden in ("closed", "reopened", "fixed", "not_fixed"):
             self.assertNotIn(forbidden, WorkOrder.Status.values)
 
     def test_requester_has_no_work_order_visibility_or_controls(self):
