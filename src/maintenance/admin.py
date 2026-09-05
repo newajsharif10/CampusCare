@@ -6,6 +6,7 @@ from .models import (
     MaintenanceCategory,
     MaintenanceRequest,
     MaintenanceRequestAttachment,
+    WorkOrder,
 )
 
 
@@ -55,3 +56,41 @@ class MaintenanceRequestAttachmentAdmin(RetainedRecordAdmin):
 
     def has_change_permission(self, request, obj=None):
         return bool(obj and super().has_change_permission(request, obj))
+
+
+@admin.register(WorkOrder)
+class WorkOrderAdmin(RetainedRecordAdmin):
+    list_display = (
+        "reference",
+        "maintenance_request",
+        "priority",
+        "due_at",
+        "status",
+        "assigned_technician",
+        "created_at",
+    )
+    list_filter = (
+        "status",
+        "priority",
+        "maintenance_request__facility",
+        "due_at",
+    )
+    search_fields = (
+        "reference",
+        "maintenance_request__reference",
+        "maintenance_request__title",
+        "assigned_technician__username",
+    )
+    list_select_related = (
+        "maintenance_request",
+        "maintenance_request__facility",
+        "created_by",
+        "assigned_technician",
+        "assigned_by",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        return tuple(field.name for field in self.model._meta.fields)

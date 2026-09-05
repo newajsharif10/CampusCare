@@ -1,12 +1,12 @@
-"""Fail-closed role and scope policies for Maintenance Requests."""
+"""Fail-closed role and scope policies for requests and Work Orders."""
 
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 
-from accounts.models import User
+from accounts.models import ResponsibilityAssignment, User
 from accounts.permissions import is_campuscare_administrator
 from facilities.permissions import facilities_visible_to
 
-from .models import MaintenanceRequest
+from .models import MaintenanceRequest, WorkOrder
 
 
 REQUEST_ACCESS_ROLES = {
@@ -55,3 +55,96 @@ class RequesterRequiredMixin(LoginRequiredMixin, UserPassesTestMixin):
 class CoordinatorRequiredMixin(LoginRequiredMixin, UserPassesTestMixin):
     def test_func(self):
         return self.request.user.software_role == User.SoftwareRole.FACILITY_COORDINATOR
+
+
+WORK_ORDER_ACCESS_ROLES = {
+    User.SoftwareRole.FACILITY_COORDINATOR,
+    User.SoftwareRole.MAINTENANCE_TECHNICIAN,
+    User.SoftwareRole.ADMINISTRATOR,
+}
+
+
+def can_access_work_orders(user):
+    return bool(
+        user.is_authenticated and user.software_role in WORK_ORDER_ACCESS_ROLES
+    )
+
+
+def work_orders_visible_to(user):
+    if not user.is_authenticated:
+        return WorkOrder.objects.none()
+    if is_campuscare_administrator(user):
+        return WorkOrder.objects.all()
+    if user.software_role == User.SoftwareRole.FACILITY_COORDINATOR:
+        return WorkOrder.objects.filter(
+            maintenance_request__facility__in=facilities_visible_to(user)
+        )
+    if user.software_role == User.SoftwareRole.MAINTENANCE_TECHNICIAN:
+        return WorkOrder.objects.filter(
+            assigned_technician=user,
+            maintenance_request__facility__in=facilities_visible_to(user),
+        )
+    return WorkOrder.objects.none()
+
+
+def can_create_work_order(user, maintenance_request):
+    return bool(
+        user.is_authenticated
+        and user.is_active
+        and user.software_role == User.SoftwareRole.FACILITY_COORDINATOR
+        and maintenance_request.status == MaintenanceRequest.Status.APPROVED
+        and facilities_visible_to(user).filter(
+            pk=maintenance_request.facility_id
+        ).exists()
+        and not WorkOrder.objects.filter(
+            maintenance_request=maintenance_request
+        ).exists()
+    )
+
+
+def technicians_eligible_for_facility(facility):
+    eligible_assignments = ResponsibilityAssignment.objects.current().filter(
+        capacity=ResponsibilityAssignment.Capacity.MAINTENANCE_TECHNICIAN,
+        user__is_active=True,
+        user__software_role=User.SoftwareRole.MAINTENANCE_TECHNICIAN,
+        scope__is_active=True,
+        scope__facility_bindings__is_active=True,
+        scope__facility_bindings__facility=facility,
+        scope__facility_bindings__facility__is_active=True,
+    )
+    return User.objects.filter(
+        pk__in=eligible_assignments.values("user_id")
+    ).distinct()
+
+
+def technicians_eligible_for_work_order(work_order):
+    return technicians_eligible_for_facility(
+        work_order.maintenance_request.facility
+    )
+
+
+def technician_is_eligible_for_work_order(technician, work_order):
+    return bool(
+        technician
+        and technicians_eligible_for_work_order(work_order).filter(
+            pk=technician.pk
+        ).exists()
+    )
+
+
+def can_assign_work_order(user, work_order):
+    return bool(
+        user.is_authenticated
+        and user.is_active
+        and user.software_role == User.SoftwareRole.FACILITY_COORDINATOR
+        and work_order.status == WorkOrder.Status.OPEN
+        and not work_order.assigned_technician_id
+        and facilities_visible_to(user).filter(
+            pk=work_order.maintenance_request.facility_id
+        ).exists()
+    )
+
+
+class WorkOrderAccessMixin(LoginRequiredMixin, UserPassesTestMixin):
+    def test_func(self):
+        return can_access_work_orders(self.request.user)

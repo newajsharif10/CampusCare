@@ -19,6 +19,7 @@ from .models import (
     MaintenanceCategory,
     MaintenanceRequest,
     MaintenanceRequestAttachment,
+    WorkOrder,
 )
 from .permissions import maintenance_requests_visible_to
 
@@ -624,12 +625,13 @@ class OversightAttachmentAndRegressionTests(MaintenanceTestBase):
             ).exists()
         )
 
-    def test_no_work_order_model_or_table_exists_and_approval_creates_none(self):
+    def test_v05_work_order_schema_exists_but_approval_creates_none(self):
         maintenance_request = self.make_request()
         maintenance_request.start_review(self.coordinator)
         maintenance_request.approve(self.coordinator)
         model_names = {model.__name__.lower() for model in apps.get_models()}
         table_names = set(connection.introspection.table_names())
-        self.assertNotIn("workorder", model_names)
-        self.assertFalse(any("workorder" in table for table in table_names))
+        self.assertIn("workorder", model_names)
+        self.assertIn("maintenance_workorder", table_names)
+        self.assertEqual(WorkOrder.objects.count(), 0)
         self.assertEqual(MaintenanceRequest.objects.count(), 1)

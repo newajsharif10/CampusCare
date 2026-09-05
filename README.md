@@ -5,8 +5,8 @@
 CampusCare is a university facility-maintenance platform planned around traceable requests,
 authorized work, repair evidence, and verified closure. The current software provides its
 project, authentication, responsibility-access, Facility hierarchy, Asset Registry, and
-Maintenance Request review foundations. Authorized Work Orders and later operational workflows
-are intentionally not implemented yet.
+Maintenance Request review, Work Order creation, and scoped Technician assignment foundations.
+Technician execution and later accountability workflows are intentionally not implemented yet.
 
 Course: CSE 3200 — Software Development Project II  
 University: Rajshahi University of Engineering & Technology (RUET)
@@ -22,12 +22,12 @@ CampusCare uses a simple server-rendered Django monolith:
 
 ## Current Increment
 
-`v0.4.0 — Maintenance Requests`
+`v0.5.0 — Work Orders & Assignment`
 
-This increment adds normalized Maintenance Categories, stable UUID-backed Maintenance Requests,
-optional protected requester image evidence, requester tracking, explicit scoped coordinator
-review, and controlled Submitted / Under Review / Approved / Rejected transitions. Approval marks
-a request as eligible for later Work Order creation; it does not create authorized work.
+This increment adds stable UUID-backed Work Orders, database-enforced one-request-to-at-most-one-
+Work-Order cardinality, official priority and mandatory due date/time, explicit coordinator
+creation, and exact-Facility-scoped initial Technician assignment. Approval and Work Order creation
+remain separate actions. v0.5 stops after Open to Assigned and does not implement Technician work.
 
 ## Repository Structure
 
@@ -49,6 +49,7 @@ CampusCare/
 │   └── manage.py
 ├── .env.example
 ├── .gitignore
+├── run_campuscare.bat
 ├── requirements.txt
 └── README.md
 ```
@@ -103,18 +104,34 @@ SQLite when PostgreSQL is unavailable.
 
 ## Database and Development Commands
 
-After PostgreSQL is running and `.env` is configured:
+Run Django commands from `src` so Windows autoreload resolves `manage.py` reliably:
 
 ```powershell
-python src/manage.py makemigrations --check
-python src/manage.py migrate
-python src/manage.py check
-python src/manage.py test
-python src/manage.py runserver
+cd "D:\3-2\CSE 3200\CampusCare\src"
+..\.venv\Scripts\python.exe .\manage.py makemigrations --check
+..\.venv\Scripts\python.exe .\manage.py migrate
+..\.venv\Scripts\python.exe .\manage.py check
+..\.venv\Scripts\python.exe .\manage.py test
 ```
 
-Open `http://127.0.0.1:8000/`. The login route is `/accounts/login/`, and Django admin is
-available at `/admin/` after a superuser is created with `python src/manage.py createsuperuser`.
+## Windows Launch
+
+Recommended: open `D:\3-2\CSE 3200\CampusCare` and double-click
+`run_campuscare.bat`. The launcher verifies the project virtual environment and `.env`, changes
+to `src`, runs Django checks and reviewed migrations, opens `http://127.0.0.1:8000/`, and keeps the
+development server console visible.
+
+Manual PowerShell alternative:
+
+```powershell
+cd "D:\3-2\CSE 3200\CampusCare\src"
+..\.venv\Scripts\python.exe .\manage.py check
+..\.venv\Scripts\python.exe .\manage.py migrate
+..\.venv\Scripts\python.exe .\manage.py runserver 127.0.0.1:8000
+```
+
+Then open `http://127.0.0.1:8000/`. The login route is `/accounts/login/`, and Django admin is
+available at `/admin/` after a superuser is created from the same `src` working directory.
 
 ## Responsibility-Based Access
 
@@ -171,10 +188,32 @@ available at `/admin/` after a superuser is created with `python src/manage.py c
 - Service Category scope binding is deferred: the SRS leaves exact combined boundaries subject to
   later validation, while v0.4 preserves the existing exact Facility-binding authorization.
 
+## Work Orders and Assignment
+
+- `/maintenance/work-orders/` provides authorization-first search/filtering and
+  `/maintenance/work-orders/<work-order-reference>/` provides role-appropriate details.
+- An in-scope Facility Coordinator explicitly creates one Open Work Order from an Approved
+  Maintenance Request. Approval never creates it automatically.
+- Each Maintenance Request can have at most one Work Order, enforced with a database one-to-one
+  relationship and transactional request-row locking during creation.
+- The Coordinator explicitly selects official Low, Medium, High, or Urgent priority and a future,
+  timezone-aware due date/time. Requester urgency remains advisory and is not copied.
+- Overdue is derived from the due date for unresolved Open/Assigned work; it is not a status.
+- An Open Work Order may be assigned once to an active Maintenance Technician with a current
+  Technician responsibility, active scope, and active binding to that exact Facility. Assignment
+  records the Technician, assigning Coordinator, and timestamp and changes Open to Assigned.
+- Technicians see only their own assigned Work Orders while their current exact-Facility scope
+  remains valid. They cannot start work, record diagnosis/repair, change priority/due date, submit
+  resolution, or self-assign in v0.5.
+- Administrator / Facility Manager has all-Work-Order oversight but no ordinary creation or
+  assignment authority under the current SRS. Requesters have no operational Work Order controls.
+- Initial assignment only is implemented. Reassignment is deferred because the SRS does not
+  define a reassignment workflow.
+
 ## Current Status
 
-The v0.4 Maintenance Requests increment is implemented. PostgreSQL migration
-`maintenance.0001_initial` is applied with earlier account and facility migrations unchanged.
-Django's system check, migration-drift check, and full PostgreSQL developer test suite pass.
-Formal UI validation and UAT remain later shared team activities; consult the Week 04 progress
-record for exact evidence.
+The v0.5 Work Orders & Assignment increment is implemented through
+`maintenance.0003_workorder_maintenance_work_order_due_not_before_creation`, with all earlier migrations unchanged. Django system checks,
+migration-drift checks, and the PostgreSQL developer suite are used for verification. Formal UI
+validation, interactive launcher validation, UAT, and deployment remain later shared team
+activities; consult the Week 05 progress record for exact evidence.

@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+
+{% block title %}WO-{{ work_order.reference }} | CampusCare{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+    <div>
+        <div class="text-body-secondary small">WO-{{ work_order.reference }}</div>
+        <h1 class="h2 mb-2">{{ work_order.maintenance_request.title }}</h1>
+        <span class="badge text-bg-primary fs-6">{{ work_order.get_status_display }}</span>
+        {% if work_order.is_overdue %}<span class="badge text-bg-danger fs-6">Overdue</span>{% endif %}
+    </div>
+    <div class="d-flex gap-2">
+        {% if can_assign %}<a class="btn btn-primary" href="{% url 'maintenance:work-order-assign' work_order.reference %}">Assign Technician</a>{% endif %}
+        <a class="btn btn-outline-secondary" href="{% url 'maintenance:work-order-list' %}">Back to Work Orders</a>
+    </div>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-8">
+        <section class="card card-body shadow-sm mb-4">
+            <h2 class="h5">Authorized work context</h2>
+            <dl class="row mb-0">
+                <dt class="col-sm-4">Maintenance Request</dt><dd class="col-sm-8">MR-{{ work_order.maintenance_request.reference }}</dd>
+                <dt class="col-sm-4">Issue</dt><dd class="col-sm-8">{{ work_order.maintenance_request.title }}</dd>
+                <dt class="col-sm-4">Description</dt><dd class="col-sm-8">{{ work_order.maintenance_request.description|linebreaksbr }}</dd>
+                <dt class="col-sm-4">Facility</dt><dd class="col-sm-8">{{ work_order.maintenance_request.facility }}</dd>
+                <dt class="col-sm-4">Asset</dt><dd class="col-sm-8">{{ work_order.maintenance_request.asset|default:"No registered Asset" }}</dd>
+                <dt class="col-sm-4">Category</dt><dd class="col-sm-8">{{ work_order.maintenance_request.category }}</dd>
+                <dt class="col-sm-4">Requester urgency</dt><dd class="col-sm-8">{{ work_order.maintenance_request.get_requester_urgency_display }} <span class="text-body-secondary">(advisory only)</span></dd>
+            </dl>
+        </section>
+    </div>
+    <div class="col-lg-4">
+        <section class="card card-body shadow-sm mb-4">
+            <h2 class="h5">Operational details</h2>
+            <dl class="mb-0">
+                <dt>Official priority</dt><dd>{{ work_order.get_priority_display }}</dd>
+                <dt>Due date and time</dt><dd>{{ work_order.due_at|date:"Y-m-d H:i T" }}</dd>
+                <dt>Assigned Technician</dt><dd>{{ work_order.assigned_technician.username|default:"Not assigned" }}</dd>
+                <dt>Created</dt><dd>{{ work_order.created_at|date:"Y-m-d H:i" }}</dd>
+                {% if work_order.assigned_at %}<dt>Assigned</dt><dd>{{ work_order.assigned_at|date:"Y-m-d H:i" }}</dd>{% endif %}
+            </dl>
+        </section>
+        {% if show_management %}
+            <section class="card card-body shadow-sm">
+                <h2 class="h5">Accountability</h2>
+                <dl class="mb-0">
+                    <dt>Created by</dt><dd>{{ work_order.created_by.username }}</dd>
+                    <dt>Assigned by</dt><dd>{{ work_order.assigned_by.username|default:"Not assigned" }}</dd>
+                </dl>
+            </section>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

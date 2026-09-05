@@ -48,7 +48,22 @@
             </section>
         {% elif maintenance_request.status == "approved" %}
             <section class="alert alert-success mb-0">
-                Approved means this issue is eligible for future Work Order creation. No Work Order exists from this v0.4 action.
+                Approval made this issue eligible for Work Order creation; approval itself did not automatically create authorized work.
+            </section>
+        {% endif %}
+
+        {% if maintenance_request.status == "approved" and user.software_role != "requester" %}
+            <section class="card card-body shadow-sm mt-4">
+                <h2 class="h5">Authorized work</h2>
+                {% if work_order %}
+                    <p>A Work Order already represents this approved request.</p>
+                    <a class="btn btn-outline-primary align-self-start" href="{{ work_order.get_absolute_url }}">View WO-{{ work_order.reference }}</a>
+                {% elif can_create_work_order %}
+                    <p>No Work Order exists. Creation is a separate accountable coordinator action.</p>
+                    <a class="btn btn-primary align-self-start" href="{% url 'maintenance:work-order-create' maintenance_request.reference %}">Create Work Order</a>
+                {% else %}
+                    <p class="text-body-secondary mb-0">No Work Order exists yet.</p>
+                {% endif %}
             </section>
         {% endif %}
     </div>
