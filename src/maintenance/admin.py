@@ -1,4 +1,4 @@
-"""Read-safe Django admin configuration for v0.4 records."""
+"""Read-safe Django admin configuration for maintenance records."""
 
 from django.contrib import admin
 
@@ -7,6 +7,8 @@ from .models import (
     MaintenanceRequest,
     MaintenanceRequestAttachment,
     WorkOrder,
+    WorkOrderMaintenanceNote,
+    WorkOrderResolutionEvidence,
 )
 
 
@@ -67,6 +69,7 @@ class WorkOrderAdmin(RetainedRecordAdmin):
         "due_at",
         "status",
         "assigned_technician",
+        "started_at",
         "created_at",
     )
     list_filter = (
@@ -88,6 +91,32 @@ class WorkOrderAdmin(RetainedRecordAdmin):
         "assigned_technician",
         "assigned_by",
     )
+
+    def has_add_permission(self, request):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        return tuple(field.name for field in self.model._meta.fields)
+
+
+@admin.register(WorkOrderMaintenanceNote)
+class WorkOrderMaintenanceNoteAdmin(RetainedRecordAdmin):
+    list_display = ("work_order", "technician", "created_at")
+    search_fields = ("work_order__reference", "technician__username", "note")
+    list_select_related = ("work_order", "technician")
+
+    def has_add_permission(self, request):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        return tuple(field.name for field in self.model._meta.fields)
+
+
+@admin.register(WorkOrderResolutionEvidence)
+class WorkOrderResolutionEvidenceAdmin(RetainedRecordAdmin):
+    list_display = ("work_order", "uploaded_by", "uploaded_at")
+    search_fields = ("work_order__reference", "uploaded_by__username", "caption")
+    list_select_related = ("work_order", "uploaded_by")
 
     def has_add_permission(self, request):
         return False

@@ -6,7 +6,8 @@ CampusCare is a university facility-maintenance platform planned around traceabl
 authorized work, repair evidence, and verified closure. The current software provides its
 project, authentication, responsibility-access, Facility hierarchy, Asset Registry, and
 Maintenance Request review, Work Order creation, and scoped Technician assignment foundations.
-Technician execution and later accountability workflows are intentionally not implemented yet.
+Assigned Technicians can now execute work through resolution submission; verification and final
+closure remain intentionally deferred.
 
 Course: CSE 3200 — Software Development Project II  
 University: Rajshahi University of Engineering & Technology (RUET)
@@ -22,12 +23,12 @@ CampusCare uses a simple server-rendered Django monolith:
 
 ## Current Increment
 
-`v0.5.0 — Work Orders & Assignment`
+`v0.6.0 — Technician Maintenance Workflow`
 
-This increment adds stable UUID-backed Work Orders, database-enforced one-request-to-at-most-one-
-Work-Order cardinality, official priority and mandatory due date/time, explicit coordinator
-creation, and exact-Facility-scoped initial Technician assignment. Approval and Work Order creation
-remain separate actions. v0.5 stops after Open to Assigned and does not implement Technician work.
+This increment lets only the assigned, currently exact-Facility-authorized Technician move work
+from Assigned to In Progress, place it On Hold with a reason, resume it, record diagnosis/progress/
+repair information, and submit an evidence-backed resolution to Verification Pending. It stops
+before Requester verification, Fixed/Not Fixed, Closed/Reopened, and final Asset outcome.
 
 ## Repository Structure
 
@@ -198,22 +199,39 @@ available at `/admin/` after a superuser is created from the same `src` working 
   relationship and transactional request-row locking during creation.
 - The Coordinator explicitly selects official Low, Medium, High, or Urgent priority and a future,
   timezone-aware due date/time. Requester urgency remains advisory and is not copied.
-- Overdue is derived from the due date for unresolved Open/Assigned work; it is not a status.
+- Overdue is derived from the due date for every unresolved v0.6 Work Order state; it is not a
+  status and does not block valid Technician workflow.
 - An Open Work Order may be assigned once to an active Maintenance Technician with a current
   Technician responsibility, active scope, and active binding to that exact Facility. Assignment
   records the Technician, assigning Coordinator, and timestamp and changes Open to Assigned.
 - Technicians see only their own assigned Work Orders while their current exact-Facility scope
-  remains valid. They cannot start work, record diagnosis/repair, change priority/due date, submit
-  resolution, or self-assign in v0.5.
+  remains valid. Assigned work may move through In Progress, optional On Hold/Resume, and
+  Verification Pending. First Start records immutable `started_at` and moves an active linked
+  Asset to Under Maintenance atomically; facility-only work has no Asset side effect.
+- In Progress work supports controlled diagnosis, repair action, optional materials-used detail,
+  and append-only progress notes. On Hold requires a meaningful reason and retains the first start
+  and latest hold context when resumed.
+- Resolution requires a meaningful summary, saved diagnosis and repair action, and valid image
+  evidence as required by the SRS. Evidence uses generated names, shared image validation, and a
+  protected authorization-aware delivery route. Submission records actor/time and moves only to
+  Verification Pending.
+- Technician execution uses POST for mutations, CSRF protection, database transactions, Work
+  Order row locks, persisted-state rechecks, and the existing assigned-user plus current exact-
+  Facility responsibility rule. Priority, due date, assignment, and accountability fields remain
+  server-controlled.
 - Administrator / Facility Manager has all-Work-Order oversight but no ordinary creation or
-  assignment authority under the current SRS. Requesters have no operational Work Order controls.
+  assignment or Technician execution authority. Coordinators retain scoped oversight but cannot
+  impersonate a Technician. Requesters have no operational Work Order controls in v0.6.
 - Initial assignment only is implemented. Reassignment is deferred because the SRS does not
   define a reassignment workflow.
+- Verification Pending is the final v0.6 state. No verification decision, Fixed/Not Fixed,
+  Closed/Reopened transition, or final Asset restoration is implemented.
 
 ## Current Status
 
-The v0.5 Work Orders & Assignment increment is implemented through
-`maintenance.0003_workorder_maintenance_work_order_due_not_before_creation`, with all earlier migrations unchanged. Django system checks,
+The v0.6 Technician Maintenance Workflow increment is implemented through
+`maintenance.0004_workordermaintenancenote_workorderresolutionevidence_and_more`, with all
+earlier migrations unchanged. Django system checks,
 migration-drift checks, and the PostgreSQL developer suite are used for verification. Formal UI
 validation, interactive launcher validation, UAT, and deployment remain later shared team
-activities; consult the Week 05 progress record for exact evidence.
+activities; consult the Week 06 progress record for exact evidence.

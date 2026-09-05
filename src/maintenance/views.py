@@ -4,7 +4,7 @@ import mimetypes
 from pathlib import Path
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import FileResponse, Http404
@@ -25,12 +25,18 @@ from .forms import (
     RejectMaintenanceRequestForm,
     WorkOrderAssignmentForm,
     WorkOrderCreateForm,
+    WorkOrderDetailsForm,
+    WorkOrderHoldForm,
+    WorkOrderMaintenanceNoteForm,
+    WorkOrderResolutionForm,
 )
 from .models import (
     MaintenanceCategory,
     MaintenanceRequest,
     MaintenanceRequestAttachment,
     WorkOrder,
+    WorkOrderMaintenanceNote,
+    WorkOrderResolutionEvidence,
 )
 from .permissions import (
     CoordinatorRequiredMixin,
@@ -39,6 +45,7 @@ from .permissions import (
     WorkOrderAccessMixin,
     can_assign_work_order,
     can_create_work_order,
+    can_execute_work_order,
     can_review_maintenance_request,
     maintenance_requests_visible_to,
     work_orders_visible_to,
@@ -366,6 +373,10 @@ class WorkOrderListView(WorkOrderAccessMixin, ListView):
             User.SoftwareRole.FACILITY_COORDINATOR,
             User.SoftwareRole.ADMINISTRATOR,
         }
+        context["is_technician"] = (
+            self.request.user.software_role
+            == User.SoftwareRole.MAINTENANCE_TECHNICIAN
+        )
         return context
 
 
@@ -386,7 +397,8 @@ class WorkOrderDetailView(WorkOrderAccessMixin, DetailView):
             "created_by",
             "assigned_technician",
             "assigned_by",
-        )
+            "resolution_submitted_by",
+        ).prefetch_related("maintenance_notes", "resolution_evidence")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -397,6 +409,15 @@ class WorkOrderDetailView(WorkOrderAccessMixin, DetailView):
             User.SoftwareRole.FACILITY_COORDINATOR,
             User.SoftwareRole.ADMINISTRATOR,
         }
+        context["can_start"] = can_execute_work_order(
+            self.request.user, self.object
+        ) and self.object.status == WorkOrder.Status.ASSIGNED
+        context["can_update_work"] = can_execute_work_order(
+            self.request.user, self.object
+        ) and self.object.status == WorkOrder.Status.IN_PROGRESS
+        context["can_resume"] = can_execute_work_order(
+            self.request.user, self.object
+        ) and self.object.status == WorkOrder.Status.ON_HOLD
         return context
 
 
@@ -519,3 +540,227 @@ class WorkOrderAssignView(CoordinatorRequiredMixin, View):
 
         messages.success(request, "Eligible Maintenance Technician assigned.")
         return redirect(work_order)
+
+
+class TechnicianWorkOrderMixin(WorkOrderAccessMixin):
+    """Resolve only visible assigned work and recheck execution authorization."""
+
+    def get_work_order(self, reference, lock=False):
+        queryset = work_orders_visible_to(self.request.user).select_related(
+            "maintenance_request",
+            "maintenance_request__facility",
+            "maintenance_request__asset",
+            "assigned_technician",
+        )
+        if lock:
+            queryset = queryset.select_for_update(of=("self",))
+        work_order = get_object_or_404(queryset, reference=reference)
+        if not can_execute_work_order(self.request.user, work_order):
+            raise PermissionDenied
+        return work_order
+
+
+class WorkOrderStartView(TechnicianWorkOrderMixin, View):
+    def post(self, request, reference):
+        try:
+            with transaction.atomic():
+                work_order = self.get_work_order(reference, lock=True)
+                work_order.start_work(request.user)
+        except ValidationError as error:
+            messages.error(request, validation_message(error))
+        else:
+            messages.success(request, "Work started and accountability recorded.")
+        return redirect("maintenance:work-order-detail", reference=reference)
+
+
+class WorkOrderDetailsView(TechnicianWorkOrderMixin, View):
+    template_name = "maintenance/work_order_details_form.html"
+
+    def render_form(self, work_order, form):
+        return render(
+            self.request,
+            self.template_name,
+            {"work_order": work_order, "form": form},
+        )
+
+    def get(self, request, reference):
+        work_order = self.get_work_order(reference)
+        if work_order.status != WorkOrder.Status.IN_PROGRESS:
+            messages.error(request, "Work details require In Progress status.")
+            return redirect(work_order)
+        return self.render_form(
+            work_order,
+            WorkOrderDetailsForm(
+                initial={
+                    "diagnosis": work_order.diagnosis,
+                    "repair_action": work_order.repair_action,
+                    "materials_used_note": work_order.materials_used_note,
+                }
+            ),
+        )
+
+    def post(self, request, reference):
+        form = WorkOrderDetailsForm(request.POST)
+        work_order = self.get_work_order(reference)
+        if not form.is_valid():
+            return self.render_form(work_order, form)
+        try:
+            with transaction.atomic():
+                work_order = self.get_work_order(reference, lock=True)
+                work_order.update_work_details(
+                    request.user,
+                    diagnosis=form.cleaned_data["diagnosis"],
+                    repair_action=form.cleaned_data["repair_action"],
+                    materials_used_note=form.cleaned_data["materials_used_note"],
+                )
+        except ValidationError as error:
+            form.add_error(None, validation_message(error))
+            return self.render_form(work_order, form)
+        messages.success(request, "Diagnosis and work details updated.")
+        return redirect(work_order)
+
+
+class WorkOrderMaintenanceNoteAddView(TechnicianWorkOrderMixin, View):
+    def post(self, request, reference):
+        form = WorkOrderMaintenanceNoteForm(request.POST)
+        work_order = self.get_work_order(reference)
+        if not form.is_valid():
+            messages.error(request, "A meaningful progress note is required.")
+            return redirect(work_order)
+        try:
+            with transaction.atomic():
+                work_order = self.get_work_order(reference, lock=True)
+                WorkOrderMaintenanceNote.objects.create(
+                    work_order=work_order,
+                    technician=request.user,
+                    note=form.cleaned_data["note"],
+                )
+        except ValidationError as error:
+            messages.error(request, validation_message(error))
+        else:
+            messages.success(request, "Progress note added.")
+        return redirect(work_order)
+
+
+class WorkOrderHoldView(TechnicianWorkOrderMixin, View):
+    template_name = "maintenance/work_order_hold_form.html"
+
+    def render_form(self, work_order, form):
+        return render(
+            self.request,
+            self.template_name,
+            {"work_order": work_order, "form": form},
+        )
+
+    def get(self, request, reference):
+        work_order = self.get_work_order(reference)
+        if work_order.status != WorkOrder.Status.IN_PROGRESS:
+            messages.error(request, "Only In Progress work can be placed On Hold.")
+            return redirect(work_order)
+        return self.render_form(work_order, WorkOrderHoldForm())
+
+    def post(self, request, reference):
+        form = WorkOrderHoldForm(request.POST)
+        work_order = self.get_work_order(reference)
+        if not form.is_valid():
+            return self.render_form(work_order, form)
+        try:
+            with transaction.atomic():
+                work_order = self.get_work_order(reference, lock=True)
+                work_order.place_on_hold(
+                    request.user, form.cleaned_data["hold_reason"]
+                )
+        except ValidationError as error:
+            form.add_error(None, validation_message(error))
+            return self.render_form(work_order, form)
+        messages.success(request, "Work Order placed On Hold with a recorded reason.")
+        return redirect(work_order)
+
+
+class WorkOrderResumeView(TechnicianWorkOrderMixin, View):
+    def post(self, request, reference):
+        try:
+            with transaction.atomic():
+                work_order = self.get_work_order(reference, lock=True)
+                work_order.resume_work(request.user)
+        except ValidationError as error:
+            messages.error(request, validation_message(error))
+        else:
+            messages.success(request, "Work resumed In Progress.")
+        return redirect("maintenance:work-order-detail", reference=reference)
+
+
+class WorkOrderResolutionView(TechnicianWorkOrderMixin, View):
+    template_name = "maintenance/work_order_resolution_form.html"
+
+    def render_form(self, work_order, form):
+        return render(
+            self.request,
+            self.template_name,
+            {"work_order": work_order, "form": form},
+        )
+
+    def get(self, request, reference):
+        work_order = self.get_work_order(reference)
+        if work_order.status != WorkOrder.Status.IN_PROGRESS:
+            messages.error(request, "Resolution requires In Progress status.")
+            return redirect(work_order)
+        return self.render_form(work_order, WorkOrderResolutionForm())
+
+    def post(self, request, reference):
+        form = WorkOrderResolutionForm(request.POST, request.FILES)
+        work_order = self.get_work_order(reference)
+        if not form.is_valid():
+            return self.render_form(work_order, form)
+
+        evidence = None
+        try:
+            with transaction.atomic():
+                work_order = self.get_work_order(reference, lock=True)
+                evidence = WorkOrderResolutionEvidence(
+                    work_order=work_order,
+                    uploaded_by=request.user,
+                    file=form.cleaned_data["evidence"],
+                    caption=form.cleaned_data["caption"],
+                )
+                evidence.save()
+                work_order.submit_resolution(
+                    request.user, form.cleaned_data["resolution_summary"]
+                )
+        except (OSError, ValidationError) as error:
+            if evidence and evidence.file:
+                evidence.file.delete(save=False)
+            message = (
+                validation_message(error)
+                if isinstance(error, ValidationError)
+                else "The resolution evidence could not be stored."
+            )
+            form.add_error(None, message)
+            return self.render_form(work_order, form)
+
+        messages.success(
+            request,
+            "Resolution submitted. The Work Order is awaiting verification.",
+        )
+        return redirect(work_order)
+
+
+class WorkOrderResolutionEvidenceView(WorkOrderAccessMixin, View):
+    def get(self, request, pk):
+        evidence = get_object_or_404(
+            WorkOrderResolutionEvidence.objects.select_related("work_order").filter(
+                work_order__in=work_orders_visible_to(request.user)
+            ),
+            pk=pk,
+        )
+        try:
+            file_handle = evidence.file.open("rb")
+        except (FileNotFoundError, OSError):
+            raise Http404("Resolution evidence file is unavailable.")
+        content_type = mimetypes.guess_type(Path(evidence.file.name).name)[0]
+        response = FileResponse(
+            file_handle,
+            content_type=content_type or "application/octet-stream",
+        )
+        response["X-Content-Type-Options"] = "nosniff"
+        return response

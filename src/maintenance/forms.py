@@ -27,6 +27,29 @@ class BootstrapFormMixin:
                 field.widget.attrs["class"] = "form-control"
 
 
+def validate_evidence_image(evidence):
+    """Apply the shared CampusCare size, MIME, extension, and signature policy."""
+    if evidence.size > settings.MAINTENANCE_EVIDENCE_MAX_BYTES:
+        raise ValidationError("The image exceeds the configured upload-size limit.")
+
+    allowed_mimes = set(settings.MAINTENANCE_EVIDENCE_ALLOWED_MIME_TYPES)
+    if evidence.content_type not in allowed_mimes:
+        raise ValidationError("Upload a JPG, PNG, or WebP image.")
+
+    header = evidence.read(16)
+    evidence.seek(0)
+    extension = Path(evidence.name).suffix.lower()
+    signatures = {
+        ".jpg": header.startswith(b"\xff\xd8\xff"),
+        ".jpeg": header.startswith(b"\xff\xd8\xff"),
+        ".png": header.startswith(b"\x89PNG\r\n\x1a\n"),
+        ".webp": header.startswith(b"RIFF") and header[8:12] == b"WEBP",
+    }
+    if not signatures.get(extension, False):
+        raise ValidationError("The uploaded content is not a valid supported image.")
+    return evidence
+
+
 class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
     evidence = forms.FileField(
         required=False,
@@ -74,28 +97,7 @@ class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
         evidence = self.cleaned_data.get("evidence")
         if not evidence:
             return evidence
-
-        if evidence.size > settings.MAINTENANCE_EVIDENCE_MAX_BYTES:
-            raise ValidationError(
-                "The image exceeds the configured upload-size limit."
-            )
-
-        allowed_mimes = set(settings.MAINTENANCE_EVIDENCE_ALLOWED_MIME_TYPES)
-        if evidence.content_type not in allowed_mimes:
-            raise ValidationError("Upload a JPG, PNG, or WebP image.")
-
-        header = evidence.read(16)
-        evidence.seek(0)
-        extension = Path(evidence.name).suffix.lower()
-        signatures = {
-            ".jpg": header.startswith(b"\xff\xd8\xff"),
-            ".jpeg": header.startswith(b"\xff\xd8\xff"),
-            ".png": header.startswith(b"\x89PNG\r\n\x1a\n"),
-            ".webp": header.startswith(b"RIFF") and header[8:12] == b"WEBP",
-        }
-        if not signatures.get(extension, False):
-            raise ValidationError("The uploaded content is not a valid supported image.")
-        return evidence
+        return validate_evidence_image(evidence)
 
     def clean(self):
         cleaned_data = super().clean()
@@ -178,3 +180,73 @@ class WorkOrderAssignmentForm(BootstrapFormMixin, forms.Form):
             work_order
         ).order_by("username")
         self.apply_bootstrap_classes()
+
+
+class WorkOrderDetailsForm(BootstrapFormMixin, forms.Form):
+    diagnosis = forms.CharField(
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 4}),
+    )
+    repair_action = forms.CharField(
+        label="Repair action / work performed",
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 4}),
+    )
+    materials_used_note = forms.CharField(
+        label="Materials used (if relevant)",
+        required=False,
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 2}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apply_bootstrap_classes()
+
+
+class WorkOrderMaintenanceNoteForm(BootstrapFormMixin, forms.Form):
+    note = forms.CharField(
+        label="Progress note",
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apply_bootstrap_classes()
+
+
+class WorkOrderHoldForm(BootstrapFormMixin, forms.Form):
+    hold_reason = forms.CharField(
+        label="On Hold reason",
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apply_bootstrap_classes()
+
+
+class WorkOrderResolutionForm(BootstrapFormMixin, forms.Form):
+    resolution_summary = forms.CharField(
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 4}),
+    )
+    evidence = forms.FileField(
+        required=True,
+        help_text="Required by the SRS: JPG, PNG, or WebP image; maximum 5 MB.",
+        validators=[
+            FileExtensionValidator(
+                allowed_extensions=settings.MAINTENANCE_EVIDENCE_ALLOWED_EXTENSIONS
+            )
+        ],
+    )
+    caption = forms.CharField(required=False, max_length=160, strip=True)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apply_bootstrap_classes()
+
+    def clean_evidence(self):
+        return validate_evidence_image(self.cleaned_data["evidence"])

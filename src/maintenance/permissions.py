@@ -132,6 +132,18 @@ def technician_is_eligible_for_work_order(technician, work_order):
     )
 
 
+def can_execute_work_order(user, work_order):
+    """Require current assignment identity and exact-Facility authorization."""
+    return bool(
+        user
+        and user.is_authenticated
+        and user.is_active
+        and user.software_role == User.SoftwareRole.MAINTENANCE_TECHNICIAN
+        and work_order.assigned_technician_id == user.pk
+        and technician_is_eligible_for_work_order(user, work_order)
+    )
+
+
 def can_assign_work_order(user, work_order):
     return bool(
         user.is_authenticated

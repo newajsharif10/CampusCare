@@ -6,7 +6,7 @@ from pathlib import Path
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator, MinLengthValidator, RegexValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import F, Q
 from django.db.models.functions import Lower
 from django.urls import reverse
@@ -319,6 +319,9 @@ class WorkOrder(models.Model):
     class Status(models.TextChoices):
         OPEN = "open", "Open"
         ASSIGNED = "assigned", "Assigned"
+        IN_PROGRESS = "in_progress", "In Progress"
+        ON_HOLD = "on_hold", "On Hold"
+        VERIFICATION_PENDING = "verification_pending", "Verification Pending"
 
     reference = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
     maintenance_request = models.OneToOneField(
@@ -329,7 +332,7 @@ class WorkOrder(models.Model):
     priority = models.CharField(max_length=12, choices=Priority.choices)
     due_at = models.DateTimeField(verbose_name="due date and time")
     status = models.CharField(
-        max_length=12,
+        max_length=20,
         choices=Status.choices,
         default=Status.OPEN,
         editable=False,
@@ -358,6 +361,26 @@ class WorkOrder(models.Model):
         editable=False,
     )
     assigned_at = models.DateTimeField(blank=True, null=True, editable=False)
+    started_at = models.DateTimeField(blank=True, null=True, editable=False)
+    diagnosis = models.TextField(blank=True, editable=False)
+    repair_action = models.TextField(blank=True, editable=False)
+    materials_used_note = models.TextField(blank=True, editable=False)
+    hold_reason = models.TextField(blank=True, editable=False)
+    held_at = models.DateTimeField(blank=True, null=True, editable=False)
+    resolution_summary = models.TextField(blank=True, editable=False)
+    resolution_submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        blank=True,
+        null=True,
+        related_name="work_order_resolutions_submitted",
+        editable=False,
+    )
+    resolution_submitted_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        editable=False,
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -372,7 +395,15 @@ class WorkOrder(models.Model):
                 name="maintenance_work_order_valid_priority",
             ),
             models.CheckConstraint(
-                condition=Q(status__in=("open", "assigned")),
+                condition=Q(
+                    status__in=(
+                        "open",
+                        "assigned",
+                        "in_progress",
+                        "on_hold",
+                        "verification_pending",
+                    )
+                ),
                 name="maintenance_work_order_valid_status",
             ),
             models.CheckConstraint(
@@ -388,13 +419,77 @@ class WorkOrder(models.Model):
                         assigned_at__isnull=True,
                     )
                     | Q(
-                        status="assigned",
+                        status__in=(
+                            "assigned",
+                            "in_progress",
+                            "on_hold",
+                            "verification_pending",
+                        ),
                         assigned_technician__isnull=False,
                         assigned_by__isnull=False,
                         assigned_at__isnull=False,
                     )
                 ),
                 name="maintenance_work_order_assignment_matches_status",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        status__in=("open", "assigned"),
+                        started_at__isnull=True,
+                    )
+                    | Q(
+                        status__in=(
+                            "in_progress",
+                            "on_hold",
+                            "verification_pending",
+                        ),
+                        started_at__isnull=False,
+                    )
+                ),
+                name="maintenance_work_order_start_matches_status",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(held_at__isnull=True, hold_reason="")
+                    | (Q(held_at__isnull=False) & ~Q(hold_reason=""))
+                ),
+                name="maintenance_work_order_hold_data_consistent",
+            ),
+            models.CheckConstraint(
+                condition=(~Q(status="on_hold") | Q(held_at__isnull=False)),
+                name="maintenance_work_order_on_hold_has_reason",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        status="verification_pending",
+                        resolution_submitted_at__isnull=False,
+                        resolution_submitted_by__isnull=False,
+                    )
+                    & ~Q(resolution_summary="")
+                    | Q(
+                        status__in=("open", "assigned", "in_progress", "on_hold"),
+                        resolution_summary="",
+                        resolution_submitted_at__isnull=True,
+                        resolution_submitted_by__isnull=True,
+                    )
+                ),
+                name="maintenance_work_order_resolution_matches_status",
+            ),
+            models.CheckConstraint(
+                condition=Q(started_at__isnull=True)
+                | Q(started_at__gte=F("assigned_at")),
+                name="maintenance_work_order_start_after_assignment",
+            ),
+            models.CheckConstraint(
+                condition=Q(held_at__isnull=True) | Q(held_at__gte=F("started_at")),
+                name="maintenance_work_order_hold_after_start",
+            ),
+            models.CheckConstraint(
+                condition=Q(resolution_submitted_at__isnull=True)
+                | Q(resolution_submitted_at__gte=F("started_at")),
+                name="maintenance_work_order_resolution_after_start",
             ),
         ]
 
@@ -410,11 +505,19 @@ class WorkOrder(models.Model):
         return self.status in {
             self.Status.OPEN,
             self.Status.ASSIGNED,
+            self.Status.IN_PROGRESS,
+            self.Status.ON_HOLD,
+            self.Status.VERIFICATION_PENDING,
         } and self.due_at < timezone.now()
 
     def clean(self):
         super().clean()
         errors = {}
+        self.diagnosis = self.diagnosis.strip()
+        self.repair_action = self.repair_action.strip()
+        self.materials_used_note = self.materials_used_note.strip()
+        self.hold_reason = self.hold_reason.strip()
+        self.resolution_summary = self.resolution_summary.strip()
 
         if (
             self.maintenance_request_id
@@ -451,8 +554,58 @@ class WorkOrder(models.Model):
         )
         if self.status == self.Status.OPEN and any(assignment_values):
             errors["status"] = "An Open Work Order cannot contain assignment data."
-        if self.status == self.Status.ASSIGNED and not all(assignment_values):
-            errors["status"] = "Assigned status requires complete assignment accountability."
+        if self.status != self.Status.OPEN and not all(assignment_values):
+            errors["status"] = (
+                "Active Work Order status requires complete assignment accountability."
+            )
+
+        started_statuses = {
+            self.Status.IN_PROGRESS,
+            self.Status.ON_HOLD,
+            self.Status.VERIFICATION_PENDING,
+        }
+        if self.status in {self.Status.OPEN, self.Status.ASSIGNED} and self.started_at:
+            errors["started_at"] = "Work that has not started cannot have a start time."
+        if self.status in started_statuses and not self.started_at:
+            errors["started_at"] = "Started work requires its first start time."
+        if self.started_at and self.assigned_at and self.started_at < self.assigned_at:
+            errors["started_at"] = "Work cannot start before assignment."
+
+        if bool(self.hold_reason) != bool(self.held_at):
+            errors["hold_reason"] = "Hold reason and hold time must be recorded together."
+        if self.status == self.Status.ON_HOLD and not self.hold_reason:
+            errors["hold_reason"] = "An On Hold Work Order requires a reason."
+        if self.held_at and self.started_at and self.held_at < self.started_at:
+            errors["held_at"] = "A hold cannot be recorded before work starts."
+
+        resolution_values = (
+            self.resolution_summary,
+            self.resolution_submitted_by_id,
+            self.resolution_submitted_at,
+        )
+        if self.status == self.Status.VERIFICATION_PENDING:
+            if not all(resolution_values):
+                errors["resolution_summary"] = (
+                    "Verification Pending requires complete resolution accountability."
+                )
+            if not self.diagnosis:
+                errors["diagnosis"] = "Record a diagnosis before submitting resolution."
+            if not self.repair_action:
+                errors["repair_action"] = (
+                    "Record the repair action before submitting resolution."
+                )
+        elif any(resolution_values):
+            errors["status"] = (
+                "Resolution accountability is only valid in Verification Pending."
+            )
+        if (
+            self.resolution_submitted_at
+            and self.started_at
+            and self.resolution_submitted_at < self.started_at
+        ):
+            errors["resolution_submitted_at"] = (
+                "Resolution cannot be submitted before work starts."
+            )
 
         validating_new_assignment = self._state.adding or getattr(
             self, "_allow_assignment_transition", False
@@ -479,7 +632,15 @@ class WorkOrder(models.Model):
             raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
-        if self.pk and not getattr(self, "_allow_assignment_transition", False):
+        controlled_change_allowed = any(
+            getattr(self, flag, False)
+            for flag in (
+                "_allow_assignment_transition",
+                "_allow_workflow_transition",
+                "_allow_work_details_update",
+            )
+        )
+        if self.pk and not controlled_change_allowed:
             controlled_fields = (
                 "maintenance_request_id",
                 "priority",
@@ -489,6 +650,15 @@ class WorkOrder(models.Model):
                 "assigned_technician_id",
                 "assigned_by_id",
                 "assigned_at",
+                "started_at",
+                "diagnosis",
+                "repair_action",
+                "materials_used_note",
+                "hold_reason",
+                "held_at",
+                "resolution_summary",
+                "resolution_submitted_by_id",
+                "resolution_submitted_at",
             )
             persisted = type(self).objects.only(*controlled_fields).get(pk=self.pk)
             if any(
@@ -498,7 +668,7 @@ class WorkOrder(models.Model):
                 raise ValidationError(
                     {
                         "status": (
-                            "Use the controlled Work Order assignment action for "
+                            "Use a controlled Work Order action for "
                             "operational changes."
                         )
                     }
@@ -508,6 +678,8 @@ class WorkOrder(models.Model):
             return super().save(*args, **kwargs)
         finally:
             self._allow_assignment_transition = False
+            self._allow_workflow_transition = False
+            self._allow_work_details_update = False
 
     def assign(self, technician, actor):
         from .permissions import (
@@ -530,6 +702,201 @@ class WorkOrder(models.Model):
         self.status = self.Status.ASSIGNED
         self._allow_assignment_transition = True
         self.save()
+
+    @staticmethod
+    def _validate_technician_actor(actor, work_order):
+        from .permissions import can_execute_work_order
+
+        if not can_execute_work_order(actor, work_order):
+            raise ValidationError(
+                "Only the assigned, currently authorized Technician may perform this action."
+            )
+
+    def start_work(self, actor):
+        """Atomically acknowledge/start assigned work and its linked Asset."""
+        self._validate_technician_actor(actor, self)
+        if self.status != self.Status.ASSIGNED:
+            raise ValidationError("Only an Assigned Work Order can be started.")
+
+        with transaction.atomic():
+            asset_id = self.maintenance_request.asset_id
+            if asset_id:
+                asset = Asset.objects.select_for_update().get(pk=asset_id)
+                if not asset.is_active or asset.status == Asset.Status.RETIRED:
+                    raise ValidationError(
+                        "The linked Asset cannot enter Under Maintenance."
+                    )
+                asset.status = Asset.Status.UNDER_MAINTENANCE
+                asset.save(update_fields=("status", "updated_at"))
+
+            self.status = self.Status.IN_PROGRESS
+            self.started_at = timezone.now()
+            self._allow_workflow_transition = True
+            self.save()
+
+    def update_work_details(self, actor, *, diagnosis, repair_action, materials_used_note=""):
+        self._validate_technician_actor(actor, self)
+        if self.status != self.Status.IN_PROGRESS:
+            raise ValidationError(
+                "Work details may only be updated while work is In Progress."
+            )
+        diagnosis = (diagnosis or "").strip()
+        repair_action = (repair_action or "").strip()
+        if not diagnosis:
+            raise ValidationError("A meaningful diagnosis is required.")
+        if not repair_action:
+            raise ValidationError("A meaningful repair action is required.")
+        self.diagnosis = diagnosis
+        self.repair_action = repair_action
+        self.materials_used_note = (materials_used_note or "").strip()
+        self._allow_work_details_update = True
+        self.save()
+
+    def place_on_hold(self, actor, reason):
+        self._validate_technician_actor(actor, self)
+        if self.status != self.Status.IN_PROGRESS:
+            raise ValidationError("Only In Progress work can be placed On Hold.")
+        reason = (reason or "").strip()
+        if not reason:
+            raise ValidationError("A meaningful On Hold reason is required.")
+        self.status = self.Status.ON_HOLD
+        self.hold_reason = reason
+        self.held_at = timezone.now()
+        self._allow_workflow_transition = True
+        self.save()
+
+    def resume_work(self, actor):
+        self._validate_technician_actor(actor, self)
+        if self.status != self.Status.ON_HOLD:
+            raise ValidationError("Only On Hold work can be resumed.")
+        self.status = self.Status.IN_PROGRESS
+        self._allow_workflow_transition = True
+        self.save()
+
+    def submit_resolution(self, actor, summary):
+        self._validate_technician_actor(actor, self)
+        if self.status != self.Status.IN_PROGRESS:
+            raise ValidationError(
+                "Only In Progress work can be submitted for verification."
+            )
+        summary = (summary or "").strip()
+        if not summary:
+            raise ValidationError("A meaningful resolution summary is required.")
+        if not self.diagnosis:
+            raise ValidationError("Record a diagnosis before submitting resolution.")
+        if not self.repair_action:
+            raise ValidationError("Record the repair action before submitting resolution.")
+        if not self.resolution_evidence.exists():
+            raise ValidationError("Resolution image evidence is required by the SRS.")
+
+        self.status = self.Status.VERIFICATION_PENDING
+        self.resolution_summary = summary
+        self.resolution_submitted_by = actor
+        self.resolution_submitted_at = timezone.now()
+        self._allow_workflow_transition = True
+        self.save()
+
+
+class WorkOrderMaintenanceNote(models.Model):
+    """Append-only Technician progress note for an active Work Order."""
+
+    work_order = models.ForeignKey(
+        WorkOrder,
+        on_delete=models.PROTECT,
+        related_name="maintenance_notes",
+    )
+    technician = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="work_order_maintenance_notes",
+        editable=False,
+    )
+    note = models.TextField(validators=[MinLengthValidator(2)])
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("created_at", "pk")
+
+    def __str__(self):
+        return f"Progress note for WO-{self.work_order.reference}"
+
+    def clean(self):
+        super().clean()
+        self.note = self.note.strip()
+        if not self.note:
+            raise ValidationError({"note": "A meaningful progress note is required."})
+        if self.work_order_id and self.technician_id:
+            WorkOrder._validate_technician_actor(self.technician, self.work_order)
+            if self.work_order.status != WorkOrder.Status.IN_PROGRESS:
+                raise ValidationError(
+                    {"work_order": "Progress notes require In Progress work."}
+                )
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("Maintenance progress notes are append-only.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Maintenance progress notes are retained for accountability.")
+
+
+def resolution_evidence_upload_to(instance, filename):
+    """Generate a safe Work Order evidence name without trusting the client path."""
+    extension = Path(filename).suffix.lower()
+    return (
+        f"maintenance/work-order-evidence/{instance.work_order.reference}/"
+        f"{uuid.uuid4().hex}{extension}"
+    )
+
+
+class WorkOrderResolutionEvidence(models.Model):
+    """Protected SRS-required Technician image evidence for resolution."""
+
+    work_order = models.ForeignKey(
+        WorkOrder,
+        on_delete=models.PROTECT,
+        related_name="resolution_evidence",
+    )
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="work_order_resolution_evidence",
+        editable=False,
+    )
+    file = models.FileField(
+        upload_to=resolution_evidence_upload_to,
+        validators=[
+            FileExtensionValidator(
+                allowed_extensions=settings.MAINTENANCE_EVIDENCE_ALLOWED_EXTENSIONS
+            )
+        ],
+    )
+    caption = models.CharField(max_length=160, blank=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("uploaded_at", "pk")
+
+    def __str__(self):
+        return f"Resolution evidence for WO-{self.work_order.reference}"
+
+    def clean(self):
+        super().clean()
+        self.caption = self.caption.strip()
+        if self.work_order_id and self.uploaded_by_id:
+            WorkOrder._validate_technician_actor(self.uploaded_by, self.work_order)
+            if self.work_order.status != WorkOrder.Status.IN_PROGRESS:
+                raise ValidationError(
+                    {"work_order": "Evidence requires In Progress work."}
+                )
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("Resolution evidence is retained for accountability.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
 
 
 def request_evidence_upload_to(instance, filename):

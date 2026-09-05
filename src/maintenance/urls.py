@@ -1,4 +1,4 @@
-"""Routes for CampusCare Maintenance Requests and v0.5 Work Orders."""
+"""Routes for CampusCare Maintenance Requests and Work Order workflows."""
 
 from django.urls import path
 
@@ -58,6 +58,41 @@ urlpatterns = [
         "work-orders/<uuid:reference>/assign/",
         views.WorkOrderAssignView.as_view(),
         name="work-order-assign",
+    ),
+    path(
+        "work-orders/<uuid:reference>/start/",
+        views.WorkOrderStartView.as_view(),
+        name="work-order-start",
+    ),
+    path(
+        "work-orders/<uuid:reference>/work-details/",
+        views.WorkOrderDetailsView.as_view(),
+        name="work-order-details",
+    ),
+    path(
+        "work-orders/<uuid:reference>/notes/add/",
+        views.WorkOrderMaintenanceNoteAddView.as_view(),
+        name="work-order-note-add",
+    ),
+    path(
+        "work-orders/<uuid:reference>/hold/",
+        views.WorkOrderHoldView.as_view(),
+        name="work-order-hold",
+    ),
+    path(
+        "work-orders/<uuid:reference>/resume/",
+        views.WorkOrderResumeView.as_view(),
+        name="work-order-resume",
+    ),
+    path(
+        "work-orders/<uuid:reference>/resolution/",
+        views.WorkOrderResolutionView.as_view(),
+        name="work-order-resolution",
+    ),
+    path(
+        "work-order-evidence/<int:pk>/",
+        views.WorkOrderResolutionEvidenceView.as_view(),
+        name="work-order-evidence-view",
     ),
     path("categories/", views.MaintenanceCategoryListView.as_view(), name="category-list"),
     path(
