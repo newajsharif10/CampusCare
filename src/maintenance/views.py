@@ -5,12 +5,13 @@ from pathlib import Path
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import FileResponse, Http404
-from django.shortcuts import get_object_or_404, redirect
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
 from django.utils.dateparse import parse_date
+from django.utils import timezone
 from django.views import View
 from django.views.generic import CreateView, DetailView, ListView, UpdateView
 
@@ -22,18 +23,25 @@ from .forms import (
     MaintenanceCategoryForm,
     MaintenanceRequestForm,
     RejectMaintenanceRequestForm,
+    WorkOrderAssignmentForm,
+    WorkOrderCreateForm,
 )
 from .models import (
     MaintenanceCategory,
     MaintenanceRequest,
     MaintenanceRequestAttachment,
+    WorkOrder,
 )
 from .permissions import (
     CoordinatorRequiredMixin,
     MaintenanceRequestAccessMixin,
     RequesterRequiredMixin,
+    WorkOrderAccessMixin,
+    can_assign_work_order,
+    can_create_work_order,
     can_review_maintenance_request,
     maintenance_requests_visible_to,
+    work_orders_visible_to,
 )
 
 
@@ -104,7 +112,12 @@ class MaintenanceRequestDetailView(MaintenanceRequestAccessMixin, DetailView):
 
     def get_queryset(self):
         return maintenance_requests_visible_to(self.request.user).select_related(
-            "requester", "facility", "asset", "category", "reviewed_by"
+            "requester",
+            "facility",
+            "asset",
+            "category",
+            "reviewed_by",
+            "work_order",
         ).prefetch_related("attachments")
 
     def get_context_data(self, **kwargs):
@@ -116,6 +129,15 @@ class MaintenanceRequestDetailView(MaintenanceRequestAccessMixin, DetailView):
             self.request.user.software_role != User.SoftwareRole.REQUESTER
         )
         context["reject_form"] = RejectMaintenanceRequestForm()
+        context["work_order"] = None
+        if self.request.user.software_role in {
+            User.SoftwareRole.FACILITY_COORDINATOR,
+            User.SoftwareRole.ADMINISTRATOR,
+        }:
+            context["work_order"] = getattr(self.object, "work_order", None)
+        context["can_create_work_order"] = can_create_work_order(
+            self.request.user, self.object
+        )
         return context
 
 
@@ -278,3 +300,222 @@ class MaintenanceCategoryToggleActiveView(AdministratorRequiredMixin, View):
             category.activate()
             messages.success(request, "Maintenance category activated.")
         return redirect("maintenance:category-list")
+
+
+class WorkOrderListView(WorkOrderAccessMixin, ListView):
+    model = WorkOrder
+    template_name = "maintenance/work_order_list.html"
+    context_object_name = "work_orders"
+    paginate_by = 25
+
+    def authorized_queryset(self):
+        return work_orders_visible_to(self.request.user)
+
+    def get_queryset(self):
+        queryset = self.authorized_queryset().select_related(
+            "maintenance_request",
+            "maintenance_request__facility",
+            "maintenance_request__asset",
+            "maintenance_request__category",
+            "created_by",
+            "assigned_technician",
+            "assigned_by",
+        )
+        query = self.request.GET.get("q", "").strip()
+        status = self.request.GET.get("status", "").strip()
+        priority = self.request.GET.get("priority", "").strip()
+        facility = self.request.GET.get("facility", "").strip()
+        technician = self.request.GET.get("technician", "").strip()
+        due_on = parse_date(self.request.GET.get("due_on", "").strip())
+        overdue = self.request.GET.get("overdue", "").strip()
+
+        if query:
+            queryset = queryset.filter(
+                Q(reference__icontains=query)
+                | Q(maintenance_request__reference__icontains=query)
+                | Q(maintenance_request__title__icontains=query)
+            )
+        if status in WorkOrder.Status.values:
+            queryset = queryset.filter(status=status)
+        if priority in WorkOrder.Priority.values:
+            queryset = queryset.filter(priority=priority)
+        if facility:
+            queryset = queryset.filter(maintenance_request__facility__code=facility)
+        if technician.isdigit():
+            queryset = queryset.filter(assigned_technician_id=technician)
+        if due_on:
+            queryset = queryset.filter(due_at__date=due_on)
+        if overdue == "yes":
+            queryset = queryset.filter(due_at__lt=timezone.now())
+        elif overdue == "no":
+            queryset = queryset.filter(due_at__gte=timezone.now())
+        return queryset
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        authorized = self.authorized_queryset()
+        context["work_order_statuses"] = WorkOrder.Status.choices
+        context["work_order_priorities"] = WorkOrder.Priority.choices
+        context["facility_options"] = Facility.objects.filter(
+            maintenance_requests__work_order__in=authorized
+        ).distinct()
+        context["technician_options"] = User.objects.filter(
+            work_orders_assigned__in=authorized
+        ).distinct().order_by("username")
+        context["show_management"] = self.request.user.software_role in {
+            User.SoftwareRole.FACILITY_COORDINATOR,
+            User.SoftwareRole.ADMINISTRATOR,
+        }
+        return context
+
+
+class WorkOrderDetailView(WorkOrderAccessMixin, DetailView):
+    model = WorkOrder
+    slug_field = "reference"
+    slug_url_kwarg = "reference"
+    template_name = "maintenance/work_order_detail.html"
+    context_object_name = "work_order"
+
+    def get_queryset(self):
+        return work_orders_visible_to(self.request.user).select_related(
+            "maintenance_request",
+            "maintenance_request__requester",
+            "maintenance_request__facility",
+            "maintenance_request__asset",
+            "maintenance_request__category",
+            "created_by",
+            "assigned_technician",
+            "assigned_by",
+        )
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["can_assign"] = can_assign_work_order(
+            self.request.user, self.object
+        )
+        context["show_management"] = self.request.user.software_role in {
+            User.SoftwareRole.FACILITY_COORDINATOR,
+            User.SoftwareRole.ADMINISTRATOR,
+        }
+        return context
+
+
+class WorkOrderCreateView(CoordinatorRequiredMixin, View):
+    template_name = "maintenance/work_order_form.html"
+
+    def get_maintenance_request(self, reference, lock=False):
+        queryset = maintenance_requests_visible_to(self.request.user).filter(
+            status=MaintenanceRequest.Status.APPROVED
+        ).select_related("requester", "facility", "asset", "category")
+        if lock:
+            queryset = queryset.select_for_update(of=("self",))
+        return get_object_or_404(queryset, reference=reference)
+
+    def render_form(self, maintenance_request, form):
+        return render(
+            self.request,
+            self.template_name,
+            {"maintenance_request": maintenance_request, "form": form},
+        )
+
+    def get(self, request, reference):
+        maintenance_request = self.get_maintenance_request(reference)
+        existing = WorkOrder.objects.filter(
+            maintenance_request=maintenance_request
+        ).first()
+        if existing:
+            messages.info(request, "This request already has a Work Order.")
+            return redirect(existing)
+        return self.render_form(maintenance_request, WorkOrderCreateForm())
+
+    def post(self, request, reference):
+        maintenance_request = self.get_maintenance_request(reference)
+        form = WorkOrderCreateForm(request.POST)
+        if not form.is_valid():
+            return self.render_form(maintenance_request, form)
+
+        try:
+            with transaction.atomic():
+                maintenance_request = self.get_maintenance_request(
+                    reference, lock=True
+                )
+                existing = WorkOrder.objects.filter(
+                    maintenance_request=maintenance_request
+                ).first()
+                if existing:
+                    messages.info(request, "This request already has a Work Order.")
+                    return redirect(existing)
+                work_order = WorkOrder(
+                    maintenance_request=maintenance_request,
+                    priority=form.cleaned_data["priority"],
+                    due_at=form.cleaned_data["due_at"],
+                    created_by=request.user,
+                )
+                work_order.save()
+        except IntegrityError:
+            existing = WorkOrder.objects.filter(
+                maintenance_request=maintenance_request
+            ).first()
+            if existing:
+                messages.info(request, "This request already has a Work Order.")
+                return redirect(existing)
+            raise
+        except ValidationError as error:
+            form.add_error(None, validation_message(error))
+            return self.render_form(maintenance_request, form)
+
+        messages.success(
+            request,
+            "Work Order created Open. Technician assignment remains a separate action.",
+        )
+        return redirect(work_order)
+
+
+class WorkOrderAssignView(CoordinatorRequiredMixin, View):
+    template_name = "maintenance/work_order_assign_form.html"
+
+    def get_work_order(self, reference, lock=False):
+        queryset = work_orders_visible_to(self.request.user).select_related(
+            "maintenance_request",
+            "maintenance_request__facility",
+            "assigned_technician",
+        )
+        if lock:
+            queryset = queryset.select_for_update(of=("self",))
+        return get_object_or_404(queryset, reference=reference)
+
+    def render_form(self, work_order, form):
+        return render(
+            self.request,
+            self.template_name,
+            {"work_order": work_order, "form": form},
+        )
+
+    def get(self, request, reference):
+        work_order = self.get_work_order(reference)
+        if not can_assign_work_order(request.user, work_order):
+            messages.info(request, "This Work Order is no longer assignable.")
+            return redirect(work_order)
+        return self.render_form(
+            work_order, WorkOrderAssignmentForm(work_order=work_order)
+        )
+
+    def post(self, request, reference):
+        with transaction.atomic():
+            work_order = self.get_work_order(reference, lock=True)
+            if not can_assign_work_order(request.user, work_order):
+                messages.error(request, "This Work Order is no longer assignable.")
+                return redirect(work_order)
+            form = WorkOrderAssignmentForm(
+                request.POST, work_order=work_order
+            )
+            if not form.is_valid():
+                return self.render_form(work_order, form)
+            try:
+                work_order.assign(form.cleaned_data["technician"], request.user)
+            except ValidationError as error:
+                form.add_error(None, validation_message(error))
+                return self.render_form(work_order, form)
+
+        messages.success(request, "Eligible Maintenance Technician assigned.")
+        return redirect(work_order)

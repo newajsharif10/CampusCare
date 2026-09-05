@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}Work Orders | CampusCare{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+    <h1 class="h2 mb-1">Work Orders</h1>
+    <p class="text-body-secondary mb-0">Authorized maintenance work visible to your role and current responsibility.</p>
+</div>
+
+<form method="get" class="card card-body mb-4">
+    <div class="row g-3 align-items-end">
+        <div class="col-lg-4"><label class="form-label" for="id_q">Search</label><input class="form-control" id="id_q" name="q" value="{{ request.GET.q }}" placeholder="WO reference, request, or issue"></div>
+        <div class="col-md-4 col-lg-2"><label class="form-label" for="id_status">Status</label><select class="form-select" id="id_status" name="status"><option value="">All</option>{% for value, label in work_order_statuses %}<option value="{{ value }}" {% if request.GET.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+        <div class="col-md-4 col-lg-2"><label class="form-label" for="id_priority">Priority</label><select class="form-select" id="id_priority" name="priority"><option value="">All</option>{% for value, label in work_order_priorities %}<option value="{{ value }}" {% if request.GET.priority == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+        <div class="col-md-4 col-lg-2"><label class="form-label" for="id_facility">Facility</label><select class="form-select" id="id_facility" name="facility"><option value="">All</option>{% for facility in facility_options %}<option value="{{ facility.code }}" {% if request.GET.facility == facility.code %}selected{% endif %}>{{ facility }}</option>{% endfor %}</select></div>
+        <div class="col-md-4 col-lg-2"><label class="form-label" for="id_due_on">Due on</label><input class="form-control" type="date" id="id_due_on" name="due_on" value="{{ request.GET.due_on }}"></div>
+        {% if show_management %}<div class="col-md-4 col-lg-3"><label class="form-label" for="id_technician">Technician</label><select class="form-select" id="id_technician" name="technician"><option value="">All</option>{% for technician in technician_options %}<option value="{{ technician.pk }}" {% if request.GET.technician == technician.pk|stringformat:"s" %}selected{% endif %}>{{ technician.username }}</option>{% endfor %}</select></div>{% endif %}
+        <div class="col-md-4 col-lg-2"><label class="form-label" for="id_overdue">Due condition</label><select class="form-select" id="id_overdue" name="overdue"><option value="">All</option><option value="yes" {% if request.GET.overdue == "yes" %}selected{% endif %}>Overdue</option><option value="no" {% if request.GET.overdue == "no" %}selected{% endif %}>Not overdue</option></select></div>
+        <div class="col-12 d-flex gap-2"><button class="btn btn-outline-primary" type="submit">Apply filters</button><a class="btn btn-outline-secondary" href="{% url 'maintenance:work-order-list' %}">Clear</a></div>
+    </div>
+</form>
+
+<div class="card shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
+    <thead><tr><th>Reference</th><th>Issue</th><th>Facility</th><th>Priority</th><th>Status</th><th>Due</th><th>Technician</th></tr></thead>
+    <tbody>{% for item in work_orders %}<tr>
+        <td><a href="{{ item.get_absolute_url }}">WO-{{ item.reference }}</a></td><td>{{ item.maintenance_request.title }}</td><td>{{ item.maintenance_request.facility.name }}</td><td>{{ item.get_priority_display }}</td><td>{{ item.get_status_display }}{% if item.is_overdue %} <span class="badge text-bg-danger">Overdue</span>{% endif %}</td><td>{{ item.due_at|date:"Y-m-d H:i" }}</td><td>{{ item.assigned_technician.username|default:"Unassigned" }}</td>
+    </tr>{% empty %}<tr><td colspan="7" class="text-center text-body-secondary py-4">No authorized Work Orders match these filters.</td></tr>{% endfor %}</tbody>
+</table></div></div>
+
+{% if is_paginated %}<nav class="mt-4" aria-label="Work Order pages"><ul class="pagination justify-content-center">
+    {% if page_obj.has_previous %}<li class="page-item"><a class="page-link" href="?page={{ page_obj.previous_page_number }}&q={{ request.GET.q|urlencode }}&status={{ request.GET.status|urlencode }}&priority={{ request.GET.priority|urlencode }}&facility={{ request.GET.facility|urlencode }}&technician={{ request.GET.technician|urlencode }}&due_on={{ request.GET.due_on|urlencode }}&overdue={{ request.GET.overdue|urlencode }}">Previous</a></li>{% endif %}
+    <li class="page-item disabled"><span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span></li>
+    {% if page_obj.has_next %}<li class="page-item"><a class="page-link" href="?page={{ page_obj.next_page_number }}&q={{ request.GET.q|urlencode }}&status={{ request.GET.status|urlencode }}&priority={{ request.GET.priority|urlencode }}&facility={{ request.GET.facility|urlencode }}&technician={{ request.GET.technician|urlencode }}&due_on={{ request.GET.due_on|urlencode }}&overdue={{ request.GET.overdue|urlencode }}">Next</a></li>{% endif %}
+</ul></nav>{% endif %}
+{% endblock %}

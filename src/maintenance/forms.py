@@ -6,11 +6,14 @@ from django import forms
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator
+from django.utils import timezone
 
+from accounts.models import User
 from facilities.models import Asset, Facility
 from facilities.permissions import assets_visible_to, facilities_visible_to
 
-from .models import MaintenanceCategory, MaintenanceRequest
+from .models import MaintenanceCategory, MaintenanceRequest, WorkOrder
+from .permissions import technicians_eligible_for_work_order
 
 
 class BootstrapFormMixin:
@@ -136,4 +139,42 @@ class MaintenanceCategoryForm(BootstrapFormMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.apply_bootstrap_classes()
+
+
+class WorkOrderCreateForm(BootstrapFormMixin, forms.ModelForm):
+    class Meta:
+        model = WorkOrder
+        fields = ("priority", "due_at")
+        widgets = {
+            "due_at": forms.DateTimeInput(
+                attrs={"type": "datetime-local"},
+                format="%Y-%m-%dT%H:%M",
+            )
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["due_at"].input_formats = ("%Y-%m-%dT%H:%M",)
+        self.fields["priority"].help_text = (
+            "Official operational priority; choose it independently of requester urgency."
+        )
+        self.apply_bootstrap_classes()
+
+    def clean_due_at(self):
+        due_at = self.cleaned_data.get("due_at")
+        if due_at and due_at <= timezone.now():
+            raise ValidationError("Due date and time must be in the future.")
+        return due_at
+
+
+class WorkOrderAssignmentForm(BootstrapFormMixin, forms.Form):
+    technician = forms.ModelChoiceField(queryset=User.objects.none())
+
+    def __init__(self, *args, work_order, **kwargs):
+        self.work_order = work_order
+        super().__init__(*args, **kwargs)
+        self.fields["technician"].queryset = technicians_eligible_for_work_order(
+            work_order
+        ).order_by("username")
         self.apply_bootstrap_classes()

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block title %}Create Work Order | CampusCare{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="d-flex justify-content-between align-items-start gap-3 mb-4">
+            <div>
+                <h1 class="h2 mb-1">Create Work Order</h1>
+                <p class="text-body-secondary mb-0">From approved request MR-{{ maintenance_request.reference }}</p>
+            </div>
+            <a class="btn btn-outline-secondary" href="{{ maintenance_request.get_absolute_url }}">Back to request</a>
+        </div>
+
+        <section class="card card-body shadow-sm mb-4">
+            <h2 class="h5">Approved issue context</h2>
+            <dl class="row mb-0">
+                <dt class="col-sm-4">Issue</dt><dd class="col-sm-8">{{ maintenance_request.title }}</dd>
+                <dt class="col-sm-4">Facility</dt><dd class="col-sm-8">{{ maintenance_request.facility }}</dd>
+                <dt class="col-sm-4">Asset</dt><dd class="col-sm-8">{{ maintenance_request.asset|default:"No registered Asset" }}</dd>
+                <dt class="col-sm-4">Category</dt><dd class="col-sm-8">{{ maintenance_request.category }}</dd>
+                <dt class="col-sm-4">Requester urgency</dt><dd class="col-sm-8">{{ maintenance_request.get_requester_urgency_display }} <span class="text-body-secondary">(advisory only)</span></dd>
+            </dl>
+        </section>
+
+        <form method="post" class="card card-body shadow-sm">
+            {% csrf_token %}
+            {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+            {% for field in form %}
+                <div class="mb-3">
+                    <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }} <span class="text-danger">*</span></label>
+                    {{ field }}
+                    {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+                    {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                </div>
+            {% endfor %}
+            <p class="text-body-secondary">The Work Order will start Open. Technician assignment is a separate action.</p>
+            <button class="btn btn-primary align-self-start" type="submit">Create Open Work Order</button>
+        </form>
+    </div>
+</div>
+{% endblock %}
