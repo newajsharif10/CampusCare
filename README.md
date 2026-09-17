@@ -22,13 +22,13 @@ CampusCare uses a simple server-rendered Django monolith:
 
 ## Current Increment
 
-`v0.7.0 — Verification, Reopening, Maintenance History & Preventive Maintenance`
+`v0.8.0 — Dashboard, Search, Reports & Final Management Visibility`
 
-This increment adds immutable numbered resolution attempts, requester verification, Fixed/Not
-Fixed outcomes, same-WorkOrder reopening, attempt-grouped maintenance history, final Asset state
-transitions, and assigned basic Preventive Maintenance plans with retained completion history.
-Fallback verification and automatic PM-to-WorkOrder generation are not enabled because the SRS
-does not define the authorization trigger or require that integration.
+This final core increment adds one role-aware operational dashboard, authorized cross-module
+search, and a scoped Work Order summary report. Every count, result, filter option, and report row
+is derived from the existing PostgreSQL records only after the current role and responsibility
+scope have been applied. v0.7 verification, reopening, history, Asset transitions, and Preventive
+Maintenance behavior remain unchanged.
 
 ## Repository Structure
 
@@ -250,12 +250,37 @@ available at `/admin/` after a superuser is created from the same `src` working 
 - PM completion does not create or alter a corrective WorkOrder; the SRS does not require that
   boundary crossing in v0.7.
 
+## Dashboard, Search, and Reports
+
+- `/dashboard/` is a single read-only, role-aware dashboard. Requesters see only their request
+  status, linked progress, verification actions, reopened work, and recent completion. Facility
+  Coordinators see exact-Facility request, Work Order, overdue, and PM visibility. Technicians see
+  only their currently authorized assigned work and assigned PM due items. Administrators receive
+  global operational totals and summaries.
+- Dashboard counts are calculated from authoritative records. Overdue means an unresolved Work
+  Order whose `due_at` is in the past; due PM means an active plan whose `next_due_at` has passed.
+  Neither condition is stored as a separate status or counter.
+- `/search/` performs a simple database-backed search across authorized Maintenance Requests,
+  Work Orders, Facilities, Assets, and Preventive Maintenance plans. It searches controlled
+  identity and classification fields, groups and paginates results by entity, and returns no
+  results for an empty query. Users, responsibility assignments, evidence metadata, and other
+  sensitive internal objects are excluded.
+- `/reports/work-orders/` provides a read-only operational summary to Facility Coordinators,
+  Maintenance Technicians, and Administrators. The base rows and every Facility, Asset, category,
+  and Technician filter option come from the authorized Work Order queryset. Requesters are
+  denied. Filters cover date, Facility, Asset, category, status, priority, assignee where
+  applicable, and derived overdue state; sorting is restricted to a fixed allowlist and rows are
+  paginated.
+- The SRS requires basic descriptive charts **or** summary reports. v0.8 implements the summary
+  report path, so Chart.js and persisted analytics counters were not added. Export, notifications,
+  scheduled report delivery, external search infrastructure, and new workflow actions remain
+  outside the v0.8 feature freeze.
+
 ## Current Status
 
-The v0.7 Verification, Reopening, Maintenance History & Preventive Maintenance increment is
-implemented through
-`maintenance.0007_remove_workorderresolutionevidence_work_order_and_more`, with all
-earlier migrations unchanged. Django system checks,
-migration-drift checks, and the PostgreSQL developer suite are used for verification. Formal UI
-validation, interactive launcher validation, UAT, and deployment remain later shared team
-activities; consult the Week 07 progress record for exact evidence.
+The v0.8 Dashboard, Search, Reports & Final Management Visibility increment is implemented without
+a schema change. The latest migration remains
+`maintenance.0007_remove_workorderresolutionevidence_work_order_and_more`, with all earlier
+migrations unchanged. Django system checks, migration-drift checks, and the full PostgreSQL
+developer suite are used for verification. Formal UAT and deployment remain shared team
+activities; consult the Week 08 progress record for exact evidence.

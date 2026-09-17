@@ -59,6 +59,7 @@ from .permissions import (
     can_review_maintenance_request,
     can_verify_as_requester,
     maintenance_requests_visible_to,
+    overdue_work_orders,
     preventive_maintenance_plans_visible_to,
     work_order_history_visible_to,
     work_orders_visible_to,
@@ -367,9 +368,11 @@ class WorkOrderListView(WorkOrderAccessMixin, ListView):
         if due_on:
             queryset = queryset.filter(due_at__date=due_on)
         if overdue == "yes":
-            queryset = queryset.filter(due_at__lt=timezone.now())
+            queryset = overdue_work_orders(queryset)
         elif overdue == "no":
-            queryset = queryset.filter(due_at__gte=timezone.now())
+            queryset = queryset.exclude(
+                pk__in=overdue_work_orders(queryset).values("pk")
+            )
         return queryset
 
     def get_context_data(self, **kwargs):

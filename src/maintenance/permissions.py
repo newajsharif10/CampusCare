@@ -1,6 +1,7 @@
 """Fail-closed role and scope policies for requests and Work Orders."""
 
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
+from django.utils import timezone
 
 from accounts.models import ResponsibilityAssignment, User
 from accounts.permissions import is_campuscare_administrator
@@ -62,6 +63,23 @@ WORK_ORDER_ACCESS_ROLES = {
     User.SoftwareRole.MAINTENANCE_TECHNICIAN,
     User.SoftwareRole.ADMINISTRATOR,
 }
+
+WORK_ORDER_UNRESOLVED_STATUSES = (
+    WorkOrder.Status.OPEN,
+    WorkOrder.Status.ASSIGNED,
+    WorkOrder.Status.IN_PROGRESS,
+    WorkOrder.Status.ON_HOLD,
+    WorkOrder.Status.VERIFICATION_PENDING,
+    WorkOrder.Status.REOPENED,
+)
+
+
+def overdue_work_orders(queryset, *, at=None):
+    """Apply the authoritative derived-overdue rule to an authorized queryset."""
+    return queryset.filter(
+        status__in=WORK_ORDER_UNRESOLVED_STATUSES,
+        due_at__lt=at or timezone.now(),
+    )
 
 
 def can_access_work_orders(user):
