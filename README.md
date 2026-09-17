@@ -4,10 +4,9 @@
 
 CampusCare is a university facility-maintenance platform planned around traceable requests,
 authorized work, repair evidence, and verified closure. The current software provides its
-project, authentication, responsibility-access, Facility hierarchy, Asset Registry, and
-Maintenance Request review, Work Order creation, and scoped Technician assignment foundations.
-Assigned Technicians can now execute work through resolution submission; verification and final
-closure remain intentionally deferred.
+project, authentication, responsibility-access, Facility hierarchy, Asset Registry, Maintenance
+Request review, scoped Work Orders, verified repair cycles, maintenance history, and basic
+Preventive Maintenance foundations.
 
 Course: CSE 3200 — Software Development Project II  
 University: Rajshahi University of Engineering & Technology (RUET)
@@ -23,12 +22,13 @@ CampusCare uses a simple server-rendered Django monolith:
 
 ## Current Increment
 
-`v0.6.0 — Technician Maintenance Workflow`
+`v0.7.0 — Verification, Reopening, Maintenance History & Preventive Maintenance`
 
-This increment lets only the assigned, currently exact-Facility-authorized Technician move work
-from Assigned to In Progress, place it On Hold with a reason, resume it, record diagnosis/progress/
-repair information, and submit an evidence-backed resolution to Verification Pending. It stops
-before Requester verification, Fixed/Not Fixed, Closed/Reopened, and final Asset outcome.
+This increment adds immutable numbered resolution attempts, requester verification, Fixed/Not
+Fixed outcomes, same-WorkOrder reopening, attempt-grouped maintenance history, final Asset state
+transitions, and assigned basic Preventive Maintenance plans with retained completion history.
+Fallback verification and automatic PM-to-WorkOrder generation are not enabled because the SRS
+does not define the authorization trigger or require that integration.
 
 ## Repository Structure
 
@@ -199,7 +199,7 @@ available at `/admin/` after a superuser is created from the same `src` working 
   relationship and transactional request-row locking during creation.
 - The Coordinator explicitly selects official Low, Medium, High, or Urgent priority and a future,
   timezone-aware due date/time. Requester urgency remains advisory and is not copied.
-- Overdue is derived from the due date for every unresolved v0.6 Work Order state; it is not a
+- Overdue is derived from the due date for every unresolved v0.7 Work Order state; it is not a
   status and does not block valid Technician workflow.
 - An Open Work Order may be assigned once to an active Maintenance Technician with a current
   Technician responsibility, active scope, and active binding to that exact Facility. Assignment
@@ -224,14 +224,38 @@ available at `/admin/` after a superuser is created from the same `src` working 
   impersonate a Technician. Requesters have no operational Work Order controls in v0.6.
 - Initial assignment only is implemented. Reassignment is deferred because the SRS does not
   define a reassignment workflow.
-- Verification Pending is the final v0.6 state. No verification decision, Fixed/Not Fixed,
-  Closed/Reopened transition, or final Asset restoration is implemented.
+- Each resolution submission creates an immutable WorkOrder-local numbered attempt and binds its
+  protected evidence to that exact attempt. Existing v0.6 resolution data is migrated as Attempt
+  #1 without replacing the WorkOrder reference or first start time.
+- The originating Requester can record one Fixed or Not Fixed decision for the pending attempt.
+  Fixed closes the WorkOrder and returns an active linked Asset to Operational. Not Fixed requires
+  feedback, reopens the same WorkOrder, and keeps its linked Asset Under Maintenance.
+- The assigned, currently authorized Technician resumes a Reopened WorkOrder to In Progress.
+  Later resolution submissions create Attempt #2 and beyond while retaining earlier snapshots,
+  evidence, and verification decisions.
+
+## Maintenance History and Preventive Maintenance
+
+- WorkOrder history groups diagnosis/repair snapshots, evidence, and verification by numbered
+  resolution attempt. Authorized Asset and Facility history routes derive from the same scoped
+  WorkOrder visibility rules.
+- Facility Coordinators manage PM plans only for currently authorized exact Facilities;
+  Administrators have global PM oversight. Technicians see only their currently authorized plans.
+- An active PM plan records Facility, optional compatible Asset, category, instructions,
+  frequency in days, next due time, active state, and assigned eligible Technician. Due/overdue is
+  derived from `next_due_at`.
+- Only the assigned, currently authorized Technician can complete a due occurrence. Completion is
+  immutable, advances `next_due_at`, and retains the actor, server time, prior due time, resulting
+  due time, and note.
+- PM completion does not create or alter a corrective WorkOrder; the SRS does not require that
+  boundary crossing in v0.7.
 
 ## Current Status
 
-The v0.6 Technician Maintenance Workflow increment is implemented through
-`maintenance.0004_workordermaintenancenote_workorderresolutionevidence_and_more`, with all
+The v0.7 Verification, Reopening, Maintenance History & Preventive Maintenance increment is
+implemented through
+`maintenance.0007_remove_workorderresolutionevidence_work_order_and_more`, with all
 earlier migrations unchanged. Django system checks,
 migration-drift checks, and the PostgreSQL developer suite are used for verification. Formal UI
 validation, interactive launcher validation, UAT, and deployment remain later shared team
-activities; consult the Week 06 progress record for exact evidence.
+activities; consult the Week 07 progress record for exact evidence.

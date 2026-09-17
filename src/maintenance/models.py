@@ -1,6 +1,7 @@
 """Maintenance Request records and their v0.4 review workflow."""
 
 import uuid
+from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
@@ -322,6 +323,8 @@ class WorkOrder(models.Model):
         IN_PROGRESS = "in_progress", "In Progress"
         ON_HOLD = "on_hold", "On Hold"
         VERIFICATION_PENDING = "verification_pending", "Verification Pending"
+        CLOSED = "closed", "Closed"
+        REOPENED = "reopened", "Reopened"
 
     reference = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
     maintenance_request = models.OneToOneField(
@@ -381,6 +384,8 @@ class WorkOrder(models.Model):
         null=True,
         editable=False,
     )
+    reopen_count = models.PositiveIntegerField(default=0, editable=False)
+    reopened_at = models.DateTimeField(blank=True, null=True, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -402,6 +407,8 @@ class WorkOrder(models.Model):
                         "in_progress",
                         "on_hold",
                         "verification_pending",
+                        "closed",
+                        "reopened",
                     )
                 ),
                 name="maintenance_work_order_valid_status",
@@ -424,6 +431,8 @@ class WorkOrder(models.Model):
                             "in_progress",
                             "on_hold",
                             "verification_pending",
+                            "closed",
+                            "reopened",
                         ),
                         assigned_technician__isnull=False,
                         assigned_by__isnull=False,
@@ -443,6 +452,8 @@ class WorkOrder(models.Model):
                             "in_progress",
                             "on_hold",
                             "verification_pending",
+                            "closed",
+                            "reopened",
                         ),
                         started_at__isnull=False,
                     )
@@ -463,7 +474,13 @@ class WorkOrder(models.Model):
             models.CheckConstraint(
                 condition=(
                     Q(
-                        status="verification_pending",
+                        status__in=(
+                            "verification_pending",
+                            "closed",
+                            "reopened",
+                            "in_progress",
+                            "on_hold",
+                        ),
                         resolution_submitted_at__isnull=False,
                         resolution_submitted_by__isnull=False,
                     )
@@ -491,6 +508,13 @@ class WorkOrder(models.Model):
                 | Q(resolution_submitted_at__gte=F("started_at")),
                 name="maintenance_work_order_resolution_after_start",
             ),
+            models.CheckConstraint(
+                condition=(
+                    Q(reopen_count=0, reopened_at__isnull=True)
+                    | Q(reopen_count__gt=0, reopened_at__isnull=False)
+                ),
+                name="maintenance_work_order_reopen_data_consistent",
+            ),
         ]
 
     def __str__(self):
@@ -508,6 +532,7 @@ class WorkOrder(models.Model):
             self.Status.IN_PROGRESS,
             self.Status.ON_HOLD,
             self.Status.VERIFICATION_PENDING,
+            self.Status.REOPENED,
         } and self.due_at < timezone.now()
 
     def clean(self):
@@ -563,6 +588,8 @@ class WorkOrder(models.Model):
             self.Status.IN_PROGRESS,
             self.Status.ON_HOLD,
             self.Status.VERIFICATION_PENDING,
+            self.Status.CLOSED,
+            self.Status.REOPENED,
         }
         if self.status in {self.Status.OPEN, self.Status.ASSIGNED} and self.started_at:
             errors["started_at"] = "Work that has not started cannot have a start time."
@@ -583,7 +610,11 @@ class WorkOrder(models.Model):
             self.resolution_submitted_by_id,
             self.resolution_submitted_at,
         )
-        if self.status == self.Status.VERIFICATION_PENDING:
+        if self.status in {
+            self.Status.VERIFICATION_PENDING,
+            self.Status.CLOSED,
+            self.Status.REOPENED,
+        }:
             if not all(resolution_values):
                 errors["resolution_summary"] = (
                     "Verification Pending requires complete resolution accountability."
@@ -594,9 +625,11 @@ class WorkOrder(models.Model):
                 errors["repair_action"] = (
                     "Record the repair action before submitting resolution."
                 )
-        elif any(resolution_values):
+        elif self.status in {self.Status.OPEN, self.Status.ASSIGNED} and any(
+            resolution_values
+        ):
             errors["status"] = (
-                "Resolution accountability is only valid in Verification Pending."
+                "Unstarted work cannot contain resolution accountability."
             )
         if (
             self.resolution_submitted_at
@@ -605,6 +638,11 @@ class WorkOrder(models.Model):
         ):
             errors["resolution_submitted_at"] = (
                 "Resolution cannot be submitted before work starts."
+            )
+
+        if bool(self.reopen_count) != bool(self.reopened_at):
+            errors["reopen_count"] = (
+                "Reopen count and latest reopen time must be recorded together."
             )
 
         validating_new_assignment = self._state.adding or getattr(
@@ -659,6 +697,8 @@ class WorkOrder(models.Model):
                 "resolution_summary",
                 "resolution_submitted_by_id",
                 "resolution_submitted_at",
+                "reopen_count",
+                "reopened_at",
             )
             persisted = type(self).objects.only(*controlled_fields).get(pk=self.pk)
             if any(
@@ -773,28 +813,341 @@ class WorkOrder(models.Model):
         self._allow_workflow_transition = True
         self.save()
 
-    def submit_resolution(self, actor, summary):
+    def resume_reopened_work(self, actor):
         self._validate_technician_actor(actor, self)
-        if self.status != self.Status.IN_PROGRESS:
-            raise ValidationError(
-                "Only In Progress work can be submitted for verification."
-            )
-        summary = (summary or "").strip()
-        if not summary:
-            raise ValidationError("A meaningful resolution summary is required.")
-        if not self.diagnosis:
-            raise ValidationError("Record a diagnosis before submitting resolution.")
-        if not self.repair_action:
-            raise ValidationError("Record the repair action before submitting resolution.")
-        if not self.resolution_evidence.exists():
-            raise ValidationError("Resolution image evidence is required by the SRS.")
-
-        self.status = self.Status.VERIFICATION_PENDING
-        self.resolution_summary = summary
-        self.resolution_submitted_by = actor
-        self.resolution_submitted_at = timezone.now()
+        if self.status != self.Status.REOPENED:
+            raise ValidationError("Only Reopened work can return to In Progress.")
+        self.status = self.Status.IN_PROGRESS
         self._allow_workflow_transition = True
         self.save()
+
+    def submit_resolution(self, actor, summary, *, evidence_file, caption=""):
+        """Create one immutable numbered attempt and transition atomically."""
+        if not self.pk:
+            raise ValidationError("Save the Work Order before submitting resolution.")
+        with transaction.atomic():
+            locked = (
+                type(self)
+                .objects.select_for_update(of=("self",))
+                .select_related(
+                    "maintenance_request",
+                    "maintenance_request__facility",
+                    "assigned_technician",
+                )
+                .get(pk=self.pk)
+            )
+            locked._validate_technician_actor(actor, locked)
+            if locked.status != self.Status.IN_PROGRESS:
+                raise ValidationError(
+                    "Only In Progress work can be submitted for verification."
+                )
+            summary = (summary or "").strip()
+            if not summary:
+                raise ValidationError("A meaningful resolution summary is required.")
+            if not locked.diagnosis:
+                raise ValidationError("Record a diagnosis before submitting resolution.")
+            if not locked.repair_action:
+                raise ValidationError(
+                    "Record the repair action before submitting resolution."
+                )
+            if not evidence_file:
+                raise ValidationError("Resolution image evidence is required by the SRS.")
+
+            next_number = (
+                locked.resolution_attempts.aggregate(
+                    maximum=models.Max("attempt_number")
+                )["maximum"]
+                or 0
+            ) + 1
+            submitted_at = timezone.now()
+            attempt = WorkOrderResolutionAttempt.objects.create(
+                work_order=locked,
+                attempt_number=next_number,
+                diagnosis_snapshot=locked.diagnosis,
+                repair_action_snapshot=locked.repair_action,
+                materials_used_snapshot=locked.materials_used_note,
+                resolution_summary=summary,
+                submitted_by=actor,
+                submitted_at=submitted_at,
+            )
+            WorkOrderResolutionEvidence.objects.create(
+                resolution_attempt=attempt,
+                uploaded_by=actor,
+                file=evidence_file,
+                caption=(caption or "").strip(),
+            )
+
+            locked.status = self.Status.VERIFICATION_PENDING
+            locked.resolution_summary = summary
+            locked.resolution_submitted_by = actor
+            locked.resolution_submitted_at = submitted_at
+            locked._allow_workflow_transition = True
+            locked.save()
+
+        self.refresh_from_db()
+        return attempt
+
+    def verify_resolution(self, actor, outcome, comment=""):
+        """Record the owning Requester's decision and derive final/reopen state."""
+        if not self.pk:
+            raise ValidationError("Save the Work Order before verification.")
+        with transaction.atomic():
+            locked = (
+                type(self)
+                .objects.select_for_update(of=("self",))
+                .select_related(
+                    "maintenance_request",
+                    "maintenance_request__requester",
+                    "maintenance_request__asset",
+                    "assigned_technician",
+                    "resolution_submitted_by",
+                )
+                .get(pk=self.pk)
+            )
+            if locked.status != self.Status.VERIFICATION_PENDING:
+                raise ValidationError(
+                    "Only Verification Pending work can be verified."
+                )
+            attempt = (
+                locked.resolution_attempts.select_related("submitted_by")
+                .order_by("-attempt_number")
+                .first()
+            )
+            if not attempt or WorkOrderVerification.objects.filter(
+                resolution_attempt=attempt
+            ).exists():
+                raise ValidationError("No unverified resolution attempt is pending.")
+            if (
+                not actor
+                or not actor.is_authenticated
+                or not actor.is_active
+                or actor.software_role != User.SoftwareRole.REQUESTER
+                or actor.pk != locked.maintenance_request.requester_id
+            ):
+                raise ValidationError(
+                    "Only the originating Requester may verify this resolution."
+                )
+            if actor.pk in {
+                locked.assigned_technician_id,
+                attempt.submitted_by_id,
+                locked.resolution_submitted_by_id,
+            }:
+                raise ValidationError("A Technician cannot verify their own resolution.")
+
+            outcome = (outcome or "").strip()
+            comment = (comment or "").strip()
+            if outcome not in WorkOrderVerification.Outcome.values:
+                raise ValidationError("Choose Fixed or Not Fixed.")
+            if outcome == WorkOrderVerification.Outcome.NOT_FIXED and not comment:
+                raise ValidationError("Meaningful feedback is required for Not Fixed.")
+
+            verification = WorkOrderVerification.objects.create(
+                work_order=locked,
+                resolution_attempt=attempt,
+                verifier=actor,
+                outcome=outcome,
+                comment=comment,
+                verification_method=WorkOrderVerification.Method.REQUESTER,
+                verified_at=timezone.now(),
+            )
+
+            asset_id = locked.maintenance_request.asset_id
+            if outcome == WorkOrderVerification.Outcome.FIXED:
+                if asset_id:
+                    asset = Asset.objects.select_for_update().get(pk=asset_id)
+                    if not asset.is_active or asset.status == Asset.Status.RETIRED:
+                        raise ValidationError(
+                            "The linked Asset cannot return to Operational."
+                        )
+                    asset.status = Asset.Status.OPERATIONAL
+                    asset.save(update_fields=("status", "updated_at"))
+                locked.status = self.Status.CLOSED
+            else:
+                if asset_id:
+                    asset = Asset.objects.select_for_update().get(pk=asset_id)
+                    if not asset.is_active or asset.status == Asset.Status.RETIRED:
+                        raise ValidationError(
+                            "The linked Asset cannot remain in active maintenance."
+                        )
+                    asset.status = Asset.Status.UNDER_MAINTENANCE
+                    asset.save(update_fields=("status", "updated_at"))
+                locked.status = self.Status.REOPENED
+                locked.reopen_count += 1
+                locked.reopened_at = verification.verified_at
+
+            locked._allow_workflow_transition = True
+            locked.save()
+
+        self.refresh_from_db()
+        return verification
+
+
+class WorkOrderResolutionAttempt(models.Model):
+    """Immutable WorkOrder-local snapshot for one submitted repair attempt."""
+
+    work_order = models.ForeignKey(
+        WorkOrder,
+        on_delete=models.PROTECT,
+        related_name="resolution_attempts",
+    )
+    attempt_number = models.PositiveIntegerField(editable=False)
+    diagnosis_snapshot = models.TextField(blank=True, editable=False)
+    repair_action_snapshot = models.TextField(blank=True, editable=False)
+    materials_used_snapshot = models.TextField(blank=True, editable=False)
+    resolution_summary = models.TextField(editable=False)
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="work_order_resolution_attempts",
+        editable=False,
+    )
+    submitted_at = models.DateTimeField(editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("work_order", "attempt_number")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("work_order", "attempt_number"),
+                name="maintenance_unique_resolution_attempt_number",
+            ),
+            models.CheckConstraint(
+                condition=Q(attempt_number__gt=0),
+                name="maintenance_resolution_attempt_positive_number",
+            ),
+        ]
+
+    def __str__(self):
+        return f"WO-{self.work_order.reference} attempt {self.attempt_number}"
+
+    def clean(self):
+        super().clean()
+        self.diagnosis_snapshot = self.diagnosis_snapshot.strip()
+        self.repair_action_snapshot = self.repair_action_snapshot.strip()
+        self.materials_used_snapshot = self.materials_used_snapshot.strip()
+        self.resolution_summary = self.resolution_summary.strip()
+        if not self.resolution_summary:
+            raise ValidationError(
+                {"resolution_summary": "A meaningful resolution summary is required."}
+            )
+        if self.work_order_id and self.submitted_by_id:
+            WorkOrder._validate_technician_actor(self.submitted_by, self.work_order)
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("Resolution attempts are immutable.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Resolution attempts are retained for accountability.")
+
+
+class WorkOrderVerification(models.Model):
+    """Immutable accepted verification decision for one resolution attempt."""
+
+    class Outcome(models.TextChoices):
+        FIXED = "fixed", "Fixed"
+        NOT_FIXED = "not_fixed", "Not Fixed"
+
+    class Method(models.TextChoices):
+        REQUESTER = "requester", "Requester"
+        AUTHORIZED_FALLBACK = "authorized_fallback", "Authorized Fallback"
+
+    work_order = models.ForeignKey(
+        WorkOrder,
+        on_delete=models.PROTECT,
+        related_name="verifications",
+    )
+    resolution_attempt = models.OneToOneField(
+        WorkOrderResolutionAttempt,
+        on_delete=models.PROTECT,
+        related_name="verification",
+    )
+    verifier = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="work_order_verifications",
+        editable=False,
+    )
+    outcome = models.CharField(max_length=12, choices=Outcome.choices, editable=False)
+    comment = models.TextField(blank=True, editable=False)
+    verification_method = models.CharField(
+        max_length=24,
+        choices=Method.choices,
+        editable=False,
+    )
+    fallback_reason = models.TextField(blank=True, editable=False)
+    verified_at = models.DateTimeField(editable=False)
+
+    class Meta:
+        ordering = ("verified_at", "pk")
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(outcome__in=("fixed", "not_fixed")),
+                name="maintenance_verification_valid_outcome",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    verification_method__in=("requester", "authorized_fallback")
+                ),
+                name="maintenance_verification_valid_method",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.get_outcome_display()} for {self.resolution_attempt}"
+
+    def clean(self):
+        super().clean()
+        self.comment = self.comment.strip()
+        self.fallback_reason = self.fallback_reason.strip()
+        errors = {}
+        if (
+            self.work_order_id
+            and self.resolution_attempt_id
+            and self.resolution_attempt.work_order_id != self.work_order_id
+        ):
+            errors["resolution_attempt"] = (
+                "Verification attempt must belong to the same Work Order."
+            )
+        if self.outcome == self.Outcome.NOT_FIXED and not self.comment:
+            errors["comment"] = "Meaningful feedback is required for Not Fixed."
+        if self.verification_method == self.Method.REQUESTER:
+            if self.fallback_reason:
+                errors["fallback_reason"] = (
+                    "Requester verification cannot contain a fallback reason."
+                )
+            if (
+                self.verifier_id
+                and self.work_order_id
+                and self.verifier_id != self.work_order.maintenance_request.requester_id
+            ):
+                errors["verifier"] = "Requester verification requires the owner."
+        else:
+            errors["verification_method"] = (
+                "Authorized fallback verification is not enabled by the current SRS."
+            )
+            if not self.fallback_reason:
+                errors["fallback_reason"] = (
+                    "Authorized fallback verification requires a reason."
+                )
+        if self.verifier_id and self.resolution_attempt_id and self.verifier_id in {
+            self.work_order.assigned_technician_id,
+            self.resolution_attempt.submitted_by_id,
+        }:
+            errors["verifier"] = "A Technician cannot verify their own resolution."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("Verification records are immutable.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Verification records are retained for accountability.")
 
 
 class WorkOrderMaintenanceNote(models.Model):
@@ -846,7 +1199,8 @@ def resolution_evidence_upload_to(instance, filename):
     """Generate a safe Work Order evidence name without trusting the client path."""
     extension = Path(filename).suffix.lower()
     return (
-        f"maintenance/work-order-evidence/{instance.work_order.reference}/"
+        f"maintenance/work-order-evidence/"
+        f"{instance.resolution_attempt.work_order.reference}/"
         f"{uuid.uuid4().hex}{extension}"
     )
 
@@ -854,10 +1208,10 @@ def resolution_evidence_upload_to(instance, filename):
 class WorkOrderResolutionEvidence(models.Model):
     """Protected SRS-required Technician image evidence for resolution."""
 
-    work_order = models.ForeignKey(
-        WorkOrder,
+    resolution_attempt = models.ForeignKey(
+        WorkOrderResolutionAttempt,
         on_delete=models.PROTECT,
-        related_name="resolution_evidence",
+        related_name="evidence",
     )
     uploaded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -880,16 +1234,17 @@ class WorkOrderResolutionEvidence(models.Model):
         ordering = ("uploaded_at", "pk")
 
     def __str__(self):
-        return f"Resolution evidence for WO-{self.work_order.reference}"
+        return f"Resolution evidence for {self.resolution_attempt}"
 
     def clean(self):
         super().clean()
         self.caption = self.caption.strip()
-        if self.work_order_id and self.uploaded_by_id:
-            WorkOrder._validate_technician_actor(self.uploaded_by, self.work_order)
-            if self.work_order.status != WorkOrder.Status.IN_PROGRESS:
+        if self.resolution_attempt_id and self.uploaded_by_id:
+            work_order = self.resolution_attempt.work_order
+            WorkOrder._validate_technician_actor(self.uploaded_by, work_order)
+            if work_order.status != WorkOrder.Status.IN_PROGRESS:
                 raise ValidationError(
-                    {"work_order": "Evidence requires In Progress work."}
+                    {"resolution_attempt": "Evidence requires In Progress work."}
                 )
 
     def save(self, *args, **kwargs):
@@ -897,6 +1252,232 @@ class WorkOrderResolutionEvidence(models.Model):
             raise ValidationError("Resolution evidence is retained for accountability.")
         self.full_clean()
         return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Resolution evidence is retained for accountability.")
+
+
+class PreventiveMaintenancePlan(models.Model):
+    """Basic configured PM schedule without background generation or WorkOrders."""
+
+    title = models.CharField(max_length=160)
+    facility = models.ForeignKey(
+        Facility,
+        on_delete=models.PROTECT,
+        related_name="preventive_maintenance_plans",
+    )
+    asset = models.ForeignKey(
+        Asset,
+        on_delete=models.PROTECT,
+        blank=True,
+        null=True,
+        related_name="preventive_maintenance_plans",
+    )
+    category = models.ForeignKey(
+        MaintenanceCategory,
+        on_delete=models.PROTECT,
+        related_name="preventive_maintenance_plans",
+    )
+    instructions = models.TextField()
+    interval_days = models.PositiveIntegerField(verbose_name="frequency (days)")
+    next_due_at = models.DateTimeField()
+    assigned_technician = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        blank=True,
+        null=True,
+        related_name="preventive_maintenance_plans_assigned",
+    )
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="preventive_maintenance_plans_created",
+        editable=False,
+    )
+    last_completed_at = models.DateTimeField(blank=True, null=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("next_due_at", "title", "pk")
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(interval_days__gt=0),
+                name="maintenance_pm_plan_positive_interval",
+            ),
+            models.CheckConstraint(
+                condition=Q(is_active=False) | Q(assigned_technician__isnull=False),
+                name="maintenance_active_pm_plan_has_technician",
+            ),
+        ]
+
+    def __str__(self):
+        return self.title
+
+    def get_absolute_url(self):
+        return reverse("maintenance:pm-detail", kwargs={"pk": self.pk})
+
+    @property
+    def is_due(self):
+        return self.is_active and self.next_due_at <= timezone.now()
+
+    @property
+    def is_overdue(self):
+        return self.is_active and self.next_due_at < timezone.now()
+
+    def clean(self):
+        super().clean()
+        self.title = self.title.strip()
+        self.instructions = self.instructions.strip()
+        errors = {}
+        if not self.title:
+            errors["title"] = "A meaningful PM title is required."
+        if not self.instructions:
+            errors["instructions"] = "Maintenance instructions are required."
+        if self.is_active and self.facility_id and not self.facility.is_active:
+            errors["facility"] = "An active PM plan requires an active Facility."
+        if self.asset_id:
+            if self.facility_id and self.asset.facility_id != self.facility_id:
+                errors["asset"] = "The selected Asset does not belong to this Facility."
+            if self.is_active and (
+                not self.asset.is_active or self.asset.status == Asset.Status.RETIRED
+            ):
+                errors["asset"] = "An active PM plan requires an active, non-retired Asset."
+        if self.is_active and self.category_id and not self.category.is_active:
+            errors["category"] = "An active PM plan requires an active category."
+        if self.is_active and not self.assigned_technician_id:
+            errors["assigned_technician"] = (
+                "An active PM plan requires an assigned Technician."
+            )
+        elif self.is_active and self.assigned_technician_id:
+            from .permissions import technicians_eligible_for_facility
+
+            if not technicians_eligible_for_facility(self.facility).filter(
+                pk=self.assigned_technician_id
+            ).exists():
+                errors["assigned_technician"] = (
+                    "Assigned Technician requires current exact-Facility authorization."
+                )
+        if self._state.adding and self.created_by_id and self.facility_id:
+            from .permissions import can_manage_preventive_maintenance
+
+            if not can_manage_preventive_maintenance(self.created_by, self.facility):
+                errors["created_by"] = (
+                    "Creator is not authorized to manage PM for this Facility."
+                )
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("PM plans are retained; deactivate the plan instead.")
+
+    def complete(self, actor, note=""):
+        if not self.pk:
+            raise ValidationError("Save the PM plan before completion.")
+        with transaction.atomic():
+            locked = type(self).objects.select_for_update(of=("self",)).select_related(
+                "facility", "asset", "category", "assigned_technician"
+            ).get(pk=self.pk)
+            from .permissions import can_complete_preventive_maintenance
+
+            if not can_complete_preventive_maintenance(actor, locked):
+                raise ValidationError(
+                    "Only the assigned, currently authorized Technician may complete this PM."
+                )
+            if not locked.is_active:
+                raise ValidationError("Only an active PM plan can be completed.")
+            completed_at = timezone.now()
+            if locked.next_due_at > completed_at:
+                raise ValidationError("This PM occurrence is not due yet.")
+            previous_due_at = locked.next_due_at
+            resulting_next_due_at = completed_at + timedelta(
+                days=locked.interval_days
+            )
+            completion = PreventiveMaintenanceCompletion.objects.create(
+                preventive_maintenance_plan=locked,
+                completed_by=actor,
+                completed_at=completed_at,
+                note=(note or "").strip(),
+                previous_due_at=previous_due_at,
+                resulting_next_due_at=resulting_next_due_at,
+            )
+            locked.next_due_at = resulting_next_due_at
+            locked.last_completed_at = completed_at
+            locked.save(update_fields=("next_due_at", "last_completed_at", "updated_at"))
+        self.refresh_from_db()
+        return completion
+
+
+class PreventiveMaintenanceCompletion(models.Model):
+    """Immutable occurrence history for completed assigned PM work."""
+
+    preventive_maintenance_plan = models.ForeignKey(
+        PreventiveMaintenancePlan,
+        on_delete=models.PROTECT,
+        related_name="completions",
+    )
+    completed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="preventive_maintenance_completions",
+        editable=False,
+    )
+    completed_at = models.DateTimeField(editable=False)
+    note = models.TextField(blank=True, editable=False)
+    previous_due_at = models.DateTimeField(editable=False)
+    resulting_next_due_at = models.DateTimeField(editable=False)
+
+    class Meta:
+        ordering = ("completed_at", "pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("preventive_maintenance_plan", "previous_due_at"),
+                name="maintenance_unique_pm_completion_occurrence",
+            ),
+            models.CheckConstraint(
+                condition=Q(resulting_next_due_at__gt=F("previous_due_at")),
+                name="maintenance_pm_completion_advances_due",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Completion for {self.preventive_maintenance_plan} at {self.completed_at}"
+
+    def clean(self):
+        super().clean()
+        self.note = self.note.strip()
+        errors = {}
+        if self.preventive_maintenance_plan_id and self.completed_by_id:
+            from .permissions import can_complete_preventive_maintenance
+
+            if not can_complete_preventive_maintenance(
+                self.completed_by, self.preventive_maintenance_plan
+            ):
+                errors["completed_by"] = (
+                    "Completion requires the assigned, currently authorized Technician."
+                )
+        if (
+            self.previous_due_at
+            and self.resulting_next_due_at
+            and self.resulting_next_due_at <= self.previous_due_at
+        ):
+            errors["resulting_next_due_at"] = "Completion must advance the due date."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("PM completion records are immutable.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("PM completion records are retained for accountability.")
 
 
 def request_evidence_upload_to(instance, filename):

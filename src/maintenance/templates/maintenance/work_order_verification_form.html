@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Verify Resolution | CampusCare{% endblock %}
+{% block content %}
+<div class="row justify-content-center"><div class="col-lg-9"><div class="card card-body shadow-sm">
+    <h1 class="h3">Verify Technician Resolution</h1>
+    <p class="text-body-secondary">WO-{{ work_order.reference }} · {{ work_order.maintenance_request.title }}</p>
+    {% if resolution_attempt %}
+    <section class="border rounded p-3 mb-4">
+        <h2 class="h5">Resolution Attempt #{{ resolution_attempt.attempt_number }}</h2>
+        <p>{{ resolution_attempt.resolution_summary|linebreaksbr }}</p>
+        <dl class="row"><dt class="col-sm-3">Diagnosis</dt><dd class="col-sm-9">{{ resolution_attempt.diagnosis_snapshot|linebreaksbr }}</dd><dt class="col-sm-3">Repair action</dt><dd class="col-sm-9">{{ resolution_attempt.repair_action_snapshot|linebreaksbr }}</dd></dl>
+        <ul>{% for evidence in resolution_attempt.evidence.all %}<li><a href="{% url 'maintenance:work-order-evidence-view' evidence.pk %}">View protected resolution evidence</a>{% if evidence.caption %} — {{ evidence.caption }}{% endif %}</li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+    <div class="alert alert-info">Fixed will close the Work Order. Not Fixed requires feedback and reopens this same Work Order.</div>
+    <form method="post" novalidate>{% csrf_token %}{{ form.as_p }}<div class="d-flex gap-2"><button class="btn btn-primary" type="submit">Record Verification</button><a class="btn btn-outline-secondary" href="{{ work_order.maintenance_request.get_absolute_url }}">Cancel</a></div></form>
+</div></div></div>
+{% endblock %}

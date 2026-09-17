@@ -25,7 +25,7 @@
     <thead><tr><th>Reference</th><th>Issue</th><th>Facility / Asset</th><th>Category</th><th>Priority</th><th>Status</th><th>Due</th><th>Technician</th>{% if is_technician %}<th>Next action</th>{% endif %}</tr></thead>
     <tbody>{% for item in work_orders %}<tr>
         <td><a href="{{ item.get_absolute_url }}">WO-{{ item.reference }}</a></td><td>{{ item.maintenance_request.title }}</td><td>{{ item.maintenance_request.facility.name }}<br><small class="text-body-secondary">{{ item.maintenance_request.asset|default:"No registered Asset" }}</small></td><td>{{ item.maintenance_request.category.name }}</td><td>{{ item.get_priority_display }}</td><td>{{ item.get_status_display }}{% if item.is_overdue %} <span class="badge text-bg-danger">Overdue</span>{% endif %}</td><td>{{ item.due_at|date:"Y-m-d H:i" }}</td><td>{{ item.assigned_technician.username|default:"Unassigned" }}</td>
-        {% if is_technician %}<td>{% if item.status == "assigned" %}Start Work{% elif item.status == "in_progress" %}Update / Hold / Resolve{% elif item.status == "on_hold" %}Resume{% elif item.status == "verification_pending" %}Await verification{% else %}None{% endif %}</td>{% endif %}
+        {% if is_technician %}<td>{% if item.status == "assigned" %}Start Work{% elif item.status == "in_progress" %}Update / Hold / Resolve{% elif item.status == "on_hold" %}Resume{% elif item.status == "verification_pending" %}Await verification{% elif item.status == "reopened" %}Resume reopened work{% elif item.status == "closed" %}Closed{% else %}None{% endif %}</td>{% endif %}
     </tr>{% empty %}<tr><td colspan="9" class="text-center text-body-secondary py-4">No authorized Work Orders match these filters.</td></tr>{% endfor %}</tbody>
 </table></div></div>
 
