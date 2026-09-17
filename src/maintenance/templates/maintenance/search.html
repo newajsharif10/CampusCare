@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block title %}Search | CampusCare{% endblock %}
+
+{% block content %}
+<div class="mb-4"><h1 class="h2 mb-1">Authorized Search</h1><p class="text-body-secondary mb-0">Search only records currently visible to your role and responsibility scope.</p></div>
+
+<form method="get" class="card card-body mb-4">
+    <div class="row g-3 align-items-end">
+        <div class="col-md-9"><label class="form-label" for="id_search_q">Search term</label><input class="form-control" id="id_search_q" name="q" value="{{ query }}" placeholder="Reference, title, Facility, Asset, category, or plan"></div>
+        <div class="col-md-3 d-flex gap-2"><button class="btn btn-primary" type="submit">Search</button><a class="btn btn-outline-secondary" href="{% url 'search' %}">Clear</a></div>
+    </div>
+</form>
+
+{% if not query %}
+    <div class="alert alert-info">Enter a search term. Empty or whitespace-only searches return no records.</div>
+{% else %}
+    {% for section in sections %}
+    <section class="card shadow-sm mb-4" data-search-section="{{ section.kind }}">
+        <div class="card-header d-flex justify-content-between"><strong>{{ section.label }}</strong><span>{{ section.page.paginator.count }} authorized result{{ section.page.paginator.count|pluralize }}</span></div>
+        <div class="list-group list-group-flush">
+            {% for item in section.page.object_list %}
+                {% if section.kind == "request" %}
+                    <a class="list-group-item list-group-item-action" href="{{ item.get_absolute_url }}"><strong>MR-{{ item.reference }}</strong> — {{ item.title }}<br><small class="text-body-secondary">{{ item.facility }} · {{ item.get_status_display }}</small></a>
+                {% elif section.kind == "work_order" %}
+                    <a class="list-group-item list-group-item-action" href="{% if work_order_history_mode %}{% url 'maintenance:work-order-history' item.reference %}{% else %}{{ item.get_absolute_url }}{% endif %}"><strong>WO-{{ item.reference }}</strong> — {{ item.maintenance_request.title }}<br><small class="text-body-secondary">{{ item.maintenance_request.facility }} · {{ item.get_status_display }}</small></a>
+                {% elif section.kind == "facility" %}
+                    <a class="list-group-item list-group-item-action" href="{{ item.get_absolute_url }}"><strong>{{ item.code }}</strong> — {{ item.name }}<br><small class="text-body-secondary">{{ item.get_facility_type_display }}</small></a>
+                {% elif section.kind == "asset" %}
+                    <a class="list-group-item list-group-item-action" href="{{ item.get_absolute_url }}"><strong>{{ item.asset_code }}</strong> — {{ item.name }}<br><small class="text-body-secondary">{{ item.facility }} · {{ item.get_status_display }}</small></a>
+                {% elif section.kind == "pm" %}
+                    <a class="list-group-item list-group-item-action" href="{{ item.get_absolute_url }}"><strong>{{ item.title }}</strong><br><small class="text-body-secondary">{{ item.facility }} · next due {{ item.next_due_at|date:"Y-m-d H:i" }}</small></a>
+                {% endif %}
+            {% empty %}
+                <div class="list-group-item text-body-secondary">No authorized {{ section.label|lower }} match this search.</div>
+            {% endfor %}
+        </div>
+        {% if section.page.paginator.num_pages > 1 %}
+        <div class="card-footer d-flex justify-content-between align-items-center">
+            {% if section.previous_url %}<a href="{{ section.previous_url }}">Previous</a>{% else %}<span></span>{% endif %}
+            <span>Page {{ section.page.number }} of {{ section.page.paginator.num_pages }}</span>
+            {% if section.next_url %}<a href="{{ section.next_url }}">Next</a>{% else %}<span></span>{% endif %}
+        </div>
+        {% endif %}
+    </section>
+    {% endfor %}
+{% endif %}
+{% endblock %}

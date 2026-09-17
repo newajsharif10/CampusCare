@@ -1,5 +1,6 @@
 """Safe request-submission, review, and category forms."""
 
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 from django import forms
@@ -20,6 +21,7 @@ from .models import (
     WorkOrderVerification,
 )
 from .permissions import (
+    overdue_work_orders,
     technicians_eligible_for_facility,
     technicians_eligible_for_work_order,
 )
@@ -350,3 +352,130 @@ class PreventiveMaintenanceCompletionForm(BootstrapFormMixin, forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.apply_bootstrap_classes()
+
+
+class WorkOrderReportFilterForm(BootstrapFormMixin, forms.Form):
+    """Controlled filters whose options derive from an authorized WorkOrder queryset."""
+
+    STATUS_CHOICES = (("", "All statuses"),) + tuple(WorkOrder.Status.choices)
+    PRIORITY_CHOICES = (("", "All priorities"),) + tuple(WorkOrder.Priority.choices)
+    OVERDUE_CHOICES = (
+        ("", "Any due condition"),
+        ("yes", "Overdue unresolved work"),
+        ("no", "Not overdue"),
+    )
+    SORT_CHOICES = (
+        ("newest", "Newest created"),
+        ("oldest", "Oldest created"),
+        ("due_soonest", "Due soonest"),
+        ("due_latest", "Due latest"),
+        ("reference", "Reference"),
+    )
+
+    start_date = forms.DateField(
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
+    end_date = forms.DateField(
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
+    facility = forms.ModelChoiceField(
+        queryset=Facility.objects.none(), required=False, empty_label="All facilities"
+    )
+    asset = forms.ModelChoiceField(
+        queryset=Asset.objects.none(), required=False, empty_label="All assets"
+    )
+    category = forms.ModelChoiceField(
+        queryset=MaintenanceCategory.objects.none(),
+        required=False,
+        empty_label="All categories",
+    )
+    status = forms.ChoiceField(choices=STATUS_CHOICES, required=False)
+    priority = forms.ChoiceField(choices=PRIORITY_CHOICES, required=False)
+    technician = forms.ModelChoiceField(
+        queryset=User.objects.none(), required=False, empty_label="All technicians"
+    )
+    overdue = forms.ChoiceField(choices=OVERDUE_CHOICES, required=False)
+    sort = forms.ChoiceField(choices=SORT_CHOICES, required=False, initial="newest")
+
+    def __init__(self, *args, authorized_queryset, user, **kwargs):
+        self.authorized_queryset = authorized_queryset
+        self.user = user
+        super().__init__(*args, **kwargs)
+        self.fields["facility"].queryset = Facility.objects.filter(
+            pk__in=authorized_queryset.values("maintenance_request__facility_id")
+        ).order_by("name", "code")
+        self.fields["asset"].queryset = Asset.objects.filter(
+            pk__in=authorized_queryset.exclude(
+                maintenance_request__asset_id__isnull=True
+            ).values("maintenance_request__asset_id")
+        ).order_by("asset_code")
+        self.fields["category"].queryset = MaintenanceCategory.objects.filter(
+            pk__in=authorized_queryset.values("maintenance_request__category_id")
+        ).order_by("name", "code")
+        self.fields["technician"].queryset = User.objects.filter(
+            pk__in=authorized_queryset.exclude(assigned_technician_id__isnull=True).values(
+                "assigned_technician_id"
+            )
+        ).order_by("username")
+        if user.software_role == User.SoftwareRole.MAINTENANCE_TECHNICIAN:
+            self.fields.pop("technician")
+        self.apply_bootstrap_classes()
+
+    def clean(self):
+        cleaned_data = super().clean()
+        start_date = cleaned_data.get("start_date")
+        end_date = cleaned_data.get("end_date")
+        if start_date and end_date and start_date > end_date:
+            raise ValidationError("Start date must be on or before end date.")
+        return cleaned_data
+
+    @staticmethod
+    def aware_day_start(value):
+        return timezone.make_aware(
+            datetime.combine(value, time.min), timezone.get_current_timezone()
+        )
+
+    def apply(self, queryset):
+        data = self.cleaned_data
+        if data.get("start_date"):
+            queryset = queryset.filter(
+                created_at__gte=self.aware_day_start(data["start_date"])
+            )
+        if data.get("end_date"):
+            queryset = queryset.filter(
+                created_at__lt=self.aware_day_start(
+                    data["end_date"] + timedelta(days=1)
+                )
+            )
+        if data.get("facility"):
+            queryset = queryset.filter(
+                maintenance_request__facility=data["facility"]
+            )
+        if data.get("asset"):
+            queryset = queryset.filter(maintenance_request__asset=data["asset"])
+        if data.get("category"):
+            queryset = queryset.filter(
+                maintenance_request__category=data["category"]
+            )
+        if data.get("status"):
+            queryset = queryset.filter(status=data["status"])
+        if data.get("priority"):
+            queryset = queryset.filter(priority=data["priority"])
+        if data.get("technician"):
+            queryset = queryset.filter(assigned_technician=data["technician"])
+        if data.get("overdue") == "yes":
+            queryset = overdue_work_orders(queryset)
+        elif data.get("overdue") == "no":
+            overdue_ids = overdue_work_orders(queryset).values("pk")
+            queryset = queryset.exclude(pk__in=overdue_ids)
+
+        ordering = {
+            "newest": ("-created_at", "-pk"),
+            "oldest": ("created_at", "pk"),
+            "due_soonest": ("due_at", "pk"),
+            "due_latest": ("-due_at", "-pk"),
+            "reference": ("reference",),
+        }
+        return queryset.order_by(*ordering.get(data.get("sort"), ordering["newest"]))

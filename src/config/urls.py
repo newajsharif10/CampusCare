@@ -5,6 +5,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import include, path
 
 from . import views
+from maintenance.visibility import DashboardView, SearchView, WorkOrderReportView
 
 
 handler403 = views.permission_denied
@@ -12,6 +13,9 @@ handler403 = views.permission_denied
 
 urlpatterns = [
     path("", views.home, name="home"),
+    path("dashboard/", DashboardView.as_view(), name="dashboard"),
+    path("search/", SearchView.as_view(), name="search"),
+    path("reports/work-orders/", WorkOrderReportView.as_view(), name="work-order-report"),
     path("foundation/", views.protected_foundation, name="protected"),
     path("accounts/", include("accounts.urls")),
     path("facilities/", include("facilities.urls")),
