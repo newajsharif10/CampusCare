@@ -12,8 +12,17 @@ from accounts.models import User
 from facilities.models import Asset, Facility
 from facilities.permissions import assets_visible_to, facilities_visible_to
 
-from .models import MaintenanceCategory, MaintenanceRequest, WorkOrder
-from .permissions import technicians_eligible_for_work_order
+from .models import (
+    MaintenanceCategory,
+    MaintenanceRequest,
+    PreventiveMaintenancePlan,
+    WorkOrder,
+    WorkOrderVerification,
+)
+from .permissions import (
+    technicians_eligible_for_facility,
+    technicians_eligible_for_work_order,
+)
 
 
 class BootstrapFormMixin:
@@ -250,3 +259,94 @@ class WorkOrderResolutionForm(BootstrapFormMixin, forms.Form):
 
     def clean_evidence(self):
         return validate_evidence_image(self.cleaned_data["evidence"])
+
+
+class WorkOrderVerificationForm(BootstrapFormMixin, forms.Form):
+    outcome = forms.ChoiceField(choices=WorkOrderVerification.Outcome.choices)
+    comment = forms.CharField(
+        label="Feedback",
+        required=False,
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 4}),
+        help_text="Required when the issue is Not Fixed.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apply_bootstrap_classes()
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if (
+            cleaned_data.get("outcome") == WorkOrderVerification.Outcome.NOT_FIXED
+            and not cleaned_data.get("comment")
+        ):
+            self.add_error("comment", "Meaningful feedback is required for Not Fixed.")
+        return cleaned_data
+
+
+class PreventiveMaintenancePlanForm(BootstrapFormMixin, forms.ModelForm):
+    class Meta:
+        model = PreventiveMaintenancePlan
+        fields = (
+            "title",
+            "facility",
+            "asset",
+            "category",
+            "instructions",
+            "interval_days",
+            "next_due_at",
+            "assigned_technician",
+            "is_active",
+        )
+        widgets = {
+            "instructions": forms.Textarea(attrs={"rows": 4}),
+            "next_due_at": forms.DateTimeInput(
+                attrs={"type": "datetime-local"},
+                format="%Y-%m-%dT%H:%M",
+            ),
+        }
+
+    def __init__(self, *args, user, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        self.fields["next_due_at"].input_formats = ("%Y-%m-%dT%H:%M",)
+        self.fields["facility"].queryset = facilities_visible_to(user).filter(
+            is_active=True
+        )
+        self.fields["asset"].queryset = assets_visible_to(user).filter(
+            is_active=True
+        ).exclude(status=Asset.Status.RETIRED)
+
+        facility = None
+        facility_id = self.data.get("facility") if self.is_bound else None
+        if facility_id and str(facility_id).isdigit():
+            facility = self.fields["facility"].queryset.filter(pk=facility_id).first()
+        elif self.instance and self.instance.pk:
+            facility = self.instance.facility
+        self.fields["assigned_technician"].queryset = (
+            technicians_eligible_for_facility(facility).order_by("username")
+            if facility
+            else User.objects.none()
+        )
+        self.apply_bootstrap_classes()
+
+    def clean(self):
+        cleaned_data = super().clean()
+        facility = cleaned_data.get("facility")
+        asset = cleaned_data.get("asset")
+        if facility and asset and asset.facility_id != facility.pk:
+            self.add_error("asset", "The selected Asset does not belong to this Facility.")
+        return cleaned_data
+
+
+class PreventiveMaintenanceCompletionForm(BootstrapFormMixin, forms.Form):
+    note = forms.CharField(
+        required=False,
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apply_bootstrap_classes()

@@ -52,12 +52,16 @@
             </section>
         {% endif %}
 
-        {% if maintenance_request.status == "approved" and user.software_role != "requester" %}
+        {% if maintenance_request.status == "approved" %}
             <section class="card card-body shadow-sm mt-4">
                 <h2 class="h5">Authorized work</h2>
                 {% if work_order %}
-                    <p>A Work Order already represents this approved request.</p>
-                    <a class="btn btn-outline-primary align-self-start" href="{{ work_order.get_absolute_url }}">View WO-{{ work_order.reference }}</a>
+                    <p>WO-{{ work_order.reference }} is <strong>{{ work_order.get_status_display }}</strong>.</p>
+                    <div class="d-flex gap-2 flex-wrap">
+                        {% if user.software_role != "requester" %}<a class="btn btn-outline-primary" href="{{ work_order.get_absolute_url }}">View Work Order</a>{% endif %}
+                        <a class="btn btn-outline-primary" href="{% url 'maintenance:work-order-history' work_order.reference %}">Maintenance History</a>
+                        {% if user.software_role == "requester" and work_order.status == "verification_pending" %}<a class="btn btn-success" href="{% url 'maintenance:work-order-verify' work_order.reference %}">Verify Resolution</a>{% endif %}
+                    </div>
                 {% elif can_create_work_order %}
                     <p>No Work Order exists. Creation is a separate accountable coordinator action.</p>
                     <a class="btn btn-primary align-self-start" href="{% url 'maintenance:work-order-create' maintenance_request.reference %}">Create Work Order</a>

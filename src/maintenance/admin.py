@@ -6,9 +6,13 @@ from .models import (
     MaintenanceCategory,
     MaintenanceRequest,
     MaintenanceRequestAttachment,
+    PreventiveMaintenanceCompletion,
+    PreventiveMaintenancePlan,
     WorkOrder,
     WorkOrderMaintenanceNote,
+    WorkOrderResolutionAttempt,
     WorkOrderResolutionEvidence,
+    WorkOrderVerification,
 )
 
 
@@ -114,9 +118,98 @@ class WorkOrderMaintenanceNoteAdmin(RetainedRecordAdmin):
 
 @admin.register(WorkOrderResolutionEvidence)
 class WorkOrderResolutionEvidenceAdmin(RetainedRecordAdmin):
-    list_display = ("work_order", "uploaded_by", "uploaded_at")
-    search_fields = ("work_order__reference", "uploaded_by__username", "caption")
-    list_select_related = ("work_order", "uploaded_by")
+    list_display = ("resolution_attempt", "uploaded_by", "uploaded_at")
+    search_fields = (
+        "resolution_attempt__work_order__reference",
+        "uploaded_by__username",
+        "caption",
+    )
+    list_select_related = (
+        "resolution_attempt",
+        "resolution_attempt__work_order",
+        "uploaded_by",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        return tuple(field.name for field in self.model._meta.fields)
+
+
+@admin.register(WorkOrderResolutionAttempt)
+class WorkOrderResolutionAttemptAdmin(RetainedRecordAdmin):
+    list_display = ("work_order", "attempt_number", "submitted_by", "submitted_at")
+    search_fields = ("work_order__reference", "submitted_by__username")
+    list_select_related = ("work_order", "submitted_by")
+
+    def has_add_permission(self, request):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        return tuple(field.name for field in self.model._meta.fields)
+
+
+@admin.register(WorkOrderVerification)
+class WorkOrderVerificationAdmin(RetainedRecordAdmin):
+    list_display = (
+        "work_order",
+        "resolution_attempt",
+        "outcome",
+        "verifier",
+        "verified_at",
+    )
+    list_filter = ("outcome", "verification_method")
+    search_fields = ("work_order__reference", "verifier__username")
+    list_select_related = ("work_order", "resolution_attempt", "verifier")
+
+    def has_add_permission(self, request):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        return tuple(field.name for field in self.model._meta.fields)
+
+
+@admin.register(PreventiveMaintenancePlan)
+class PreventiveMaintenancePlanAdmin(RetainedRecordAdmin):
+    list_display = (
+        "title",
+        "facility",
+        "asset",
+        "assigned_technician",
+        "next_due_at",
+        "is_active",
+    )
+    list_filter = ("is_active", "facility", "category")
+    search_fields = ("title", "facility__code", "asset__asset_code")
+    list_select_related = (
+        "facility",
+        "asset",
+        "category",
+        "assigned_technician",
+        "created_by",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        return tuple(field.name for field in self.model._meta.fields)
+
+
+@admin.register(PreventiveMaintenanceCompletion)
+class PreventiveMaintenanceCompletionAdmin(RetainedRecordAdmin):
+    list_display = (
+        "preventive_maintenance_plan",
+        "completed_by",
+        "completed_at",
+        "resulting_next_due_at",
+    )
+    search_fields = (
+        "preventive_maintenance_plan__title",
+        "completed_by__username",
+    )
+    list_select_related = ("preventive_maintenance_plan", "completed_by")
 
     def has_add_permission(self, request):
         return False

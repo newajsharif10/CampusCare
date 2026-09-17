@@ -23,13 +23,19 @@
         {% if can_resume %}
             <form method="post" action="{% url 'maintenance:work-order-resume' work_order.reference %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Resume Work</button></form>
         {% endif %}
+        {% if can_resume_reopened %}
+            <form method="post" action="{% url 'maintenance:work-order-resume-reopened' work_order.reference %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Resume Reopened Work</button></form>
+        {% endif %}
+        <a class="btn btn-outline-primary" href="{% url 'maintenance:work-order-history' work_order.reference %}">Full History</a>
         <a class="btn btn-outline-secondary" href="{% url 'maintenance:work-order-list' %}">Back to Work Orders</a>
     </div>
 </div>
 
 {% if work_order.status == "verification_pending" %}
-<div class="alert alert-info">The Technician submitted this work for verification. Technician execution is now read-only; verification begins in a later increment.</div>
+<div class="alert alert-info">The Technician submitted this work for Requester verification. Technician execution is read-only while the decision is pending.</div>
 {% endif %}
+{% if work_order.status == "reopened" %}<div class="alert alert-warning">Verification found the issue Not Fixed. Review the retained feedback below, then resume the same Work Order.</div>{% endif %}
+{% if work_order.status == "closed" %}<div class="alert alert-success">This Work Order is Closed after a verified Fixed outcome.</div>{% endif %}
 
 <div class="row g-4">
     <div class="col-lg-8">
@@ -72,17 +78,18 @@
             </div>
         </section>
 
-        {% if work_order.resolution_summary %}
+        {% if work_order.resolution_attempts.all %}
         <section class="card card-body shadow-sm mb-4">
-            <h2 class="h5">Submitted resolution</h2>
-            <p>{{ work_order.resolution_summary|linebreaksbr }}</p>
-            <p class="small text-body-secondary">Submitted by {{ work_order.resolution_submitted_by.username }} on {{ work_order.resolution_submitted_at|date:"Y-m-d H:i T" }}</p>
-            <h3 class="h6">Resolution evidence</h3>
-            <ul class="mb-0">
-                {% for evidence in work_order.resolution_evidence.all %}
-                <li><a href="{% url 'maintenance:work-order-evidence-view' evidence.pk %}">View protected image evidence</a>{% if evidence.caption %} — {{ evidence.caption }}{% endif %}</li>
-                {% endfor %}
-            </ul>
+            <h2 class="h5">Resolution cycles</h2>
+            {% for attempt in work_order.resolution_attempts.all %}
+            <div class="border rounded p-3 mb-3">
+                <h3 class="h6">Attempt #{{ attempt.attempt_number }}</h3>
+                <p>{{ attempt.resolution_summary|linebreaksbr }}</p>
+                <p class="small text-body-secondary">Submitted by {{ attempt.submitted_by.username }} on {{ attempt.submitted_at|date:"Y-m-d H:i T" }}</p>
+                <ul>{% for evidence in attempt.evidence.all %}<li><a href="{% url 'maintenance:work-order-evidence-view' evidence.pk %}">View protected evidence</a>{% if evidence.caption %} — {{ evidence.caption }}{% endif %}</li>{% endfor %}</ul>
+                {% if attempt.verification %}<div class="alert {% if attempt.verification.outcome == 'fixed' %}alert-success{% else %}alert-warning{% endif %} mb-0"><strong>{{ attempt.verification.get_outcome_display }}</strong>{% if attempt.verification.comment %}: {{ attempt.verification.comment }}{% endif %}<br><small>Verified by {{ attempt.verification.verifier.username }} on {{ attempt.verification.verified_at|date:"Y-m-d H:i T" }}</small></div>{% else %}<span class="badge text-bg-info">Awaiting verification</span>{% endif %}
+            </div>
+            {% endfor %}
         </section>
         {% endif %}
     </div>
@@ -98,6 +105,8 @@
                 {% if work_order.assigned_at %}<dt>Assigned</dt><dd>{{ work_order.assigned_at|date:"Y-m-d H:i" }}</dd>{% endif %}
                 {% if work_order.started_at %}<dt>First started</dt><dd>{{ work_order.started_at|date:"Y-m-d H:i T" }}</dd>{% endif %}
                 {% if work_order.held_at %}<dt>Most recent hold</dt><dd>{{ work_order.held_at|date:"Y-m-d H:i T" }}</dd><dt>Hold reason</dt><dd>{{ work_order.hold_reason|linebreaksbr }}</dd>{% endif %}
+                <dt>Reopen count</dt><dd>{{ work_order.reopen_count }}</dd>
+                {% if work_order.reopened_at %}<dt>Latest reopen</dt><dd>{{ work_order.reopened_at|date:"Y-m-d H:i T" }}</dd>{% endif %}
             </dl>
         </section>
         {% if show_management %}

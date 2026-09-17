@@ -5,7 +5,7 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-start gap-3 mb-4">
     <div><p class="text-uppercase small fw-semibold text-primary mb-1">{{ asset.asset_code }}</p><h1 class="h2 mb-1">{{ asset.name }}</h1><p class="text-body-secondary mb-0">{{ asset.category.name }} · {{ asset.get_status_display }}</p></div>
-    {% if can_manage %}<div class="d-flex gap-2"><a class="btn btn-outline-primary" href="{% url 'facilities:asset-update' asset.asset_code %}">Edit</a><form method="post" action="{% url 'facilities:asset-toggle-active' asset.asset_code %}">{% csrf_token %}<button class="btn btn-outline-{% if asset.is_active %}danger{% else %}success{% endif %}" type="submit">{% if asset.is_active %}Deactivate{% else %}Activate{% endif %}</button></form></div>{% endif %}
+    <div class="d-flex gap-2"><a class="btn btn-outline-primary" href="{% url 'maintenance:asset-maintenance-history' asset.asset_code %}">Maintenance History</a>{% if can_manage %}<a class="btn btn-outline-primary" href="{% url 'facilities:asset-update' asset.asset_code %}">Edit</a><form method="post" action="{% url 'facilities:asset-toggle-active' asset.asset_code %}">{% csrf_token %}<button class="btn btn-outline-{% if asset.is_active %}danger{% else %}success{% endif %}" type="submit">{% if asset.is_active %}Deactivate{% else %}Activate{% endif %}</button></form>{% endif %}</div>
 </div>
 
 <div class="card"><div class="card-body"><dl class="row mb-0">

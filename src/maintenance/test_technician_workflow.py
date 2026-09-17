@@ -1,13 +1,14 @@
-"""Focused v0.6 Technician workflow, authorization, upload, and state tests."""
+"""Technician workflow, authorization, upload, and state regression tests."""
 
 from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
+import tempfile
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, close_old_connections, transaction
-from django.test import Client, TransactionTestCase
+from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -22,9 +23,11 @@ from facilities.models import (
 from .models import (
     MaintenanceCategory,
     MaintenanceRequest,
+    PreventiveMaintenancePlan,
     WorkOrder,
     WorkOrderMaintenanceNote,
     WorkOrderResolutionEvidence,
+    WorkOrderVerification,
 )
 from .permissions import can_execute_work_order
 from .test_work_orders import WorkOrderTestBase
@@ -59,17 +62,17 @@ class TechnicianWorkflowTestBase(WorkOrderTestBase):
             content_type="image/png",
         )
 
-    def add_evidence(self, work_order, uploader=None):
-        return WorkOrderResolutionEvidence.objects.create(
-            work_order=work_order,
-            uploaded_by=uploader or self.technician,
-            file=self.valid_image(),
+    def submit_valid_resolution(self, work_order, summary="Cooling restored and tested."):
+        return work_order.submit_resolution(
+            self.technician,
+            summary,
+            evidence_file=self.valid_image(),
             caption="Cooling test after repair",
         )
 
 
 class TechnicianWorkflowArchitectureTests(TechnicianWorkflowTestBase):
-    def test_v06_status_contract_stops_at_verification_pending(self):
+    def test_v07_status_contract_adds_only_closed_and_reopened(self):
         self.assertEqual(
             list(WorkOrder.Status.values),
             [
@@ -78,6 +81,8 @@ class TechnicianWorkflowArchitectureTests(TechnicianWorkflowTestBase):
                 "in_progress",
                 "on_hold",
                 "verification_pending",
+                "closed",
+                "reopened",
             ],
         )
         for forbidden in (
@@ -85,8 +90,6 @@ class TechnicianWorkflowArchitectureTests(TechnicianWorkflowTestBase):
             "completed",
             "fixed",
             "not_fixed",
-            "closed",
-            "reopened",
         ):
             self.assertNotIn(forbidden, WorkOrder.Status.values)
 
@@ -127,8 +130,7 @@ class TechnicianWorkflowArchitectureTests(TechnicianWorkflowTestBase):
         self.assertTrue(work_order.is_overdue)
         work_order.resume_work(self.technician)
         self.record_required_work_details(work_order)
-        self.add_evidence(work_order)
-        work_order.submit_resolution(self.technician, "Cooling restored and tested.")
+        self.submit_valid_resolution(work_order)
         self.assertTrue(work_order.is_overdue)
 
 
@@ -381,11 +383,11 @@ class ResolutionAndEvidenceTests(TechnicianWorkflowTestBase):
         work_order = self.started_work_order()
         started_at = work_order.started_at
         self.record_required_work_details(work_order)
-        evidence = self.add_evidence(work_order)
-        work_order.submit_resolution(
-            self.technician,
+        attempt = self.submit_valid_resolution(
+            work_order,
             "Cooling output is stable after replacement and testing.",
         )
+        evidence = attempt.evidence.get()
         work_order.refresh_from_db()
         self.asset.refresh_from_db()
         self.assertEqual(work_order.status, WorkOrder.Status.VERIFICATION_PENDING)
@@ -394,9 +396,13 @@ class ResolutionAndEvidenceTests(TechnicianWorkflowTestBase):
         self.assertIsNotNone(work_order.resolution_submitted_at)
         self.assertEqual(evidence.uploaded_by, self.technician)
         self.assertEqual(self.asset.status, Asset.Status.UNDER_MAINTENANCE)
-        self.assertNotIn("closed", WorkOrder.Status.values)
+        self.assertIn("closed", WorkOrder.Status.values)
         with self.assertRaises(ValidationError):
-            work_order.submit_resolution(self.technician, "Duplicate resolution")
+            work_order.submit_resolution(
+                self.technician,
+                "Duplicate resolution",
+                evidence_file=self.valid_image("duplicate.png"),
+            )
         with self.assertRaises(ValidationError):
             work_order.place_on_hold(self.technician, "Invalid pending hold")
         with self.assertRaises(ValidationError):
@@ -415,10 +421,18 @@ class ResolutionAndEvidenceTests(TechnicianWorkflowTestBase):
     def test_resolution_without_required_details_or_evidence_fails(self):
         work_order = self.started_work_order()
         with self.assertRaises(ValidationError):
-            work_order.submit_resolution(self.technician, "Attempt without details")
+            work_order.submit_resolution(
+                self.technician,
+                "Attempt without details",
+                evidence_file=self.valid_image(),
+            )
         self.record_required_work_details(work_order)
         with self.assertRaises(ValidationError):
-            work_order.submit_resolution(self.technician, "Attempt without evidence")
+            work_order.submit_resolution(
+                self.technician,
+                "Attempt without evidence",
+                evidence_file=None,
+            )
         work_order.refresh_from_db()
         self.assertEqual(work_order.status, WorkOrder.Status.IN_PROGRESS)
 
@@ -479,43 +493,49 @@ class ResolutionAndEvidenceTests(TechnicianWorkflowTestBase):
         on_hold.place_on_hold(self.technician, "Waiting for a part")
         for work_order in (assigned, on_hold):
             with self.assertRaises(ValidationError):
-                work_order.submit_resolution(self.technician, "Invalid state")
+                work_order.submit_resolution(
+                    self.technician,
+                    "Invalid state",
+                    evidence_file=self.valid_image(),
+                )
         active = self.started_work_order()
         self.record_required_work_details(active)
-        self.add_evidence(active)
         for actor in (
             self.second_technician,
             self.requester,
             self.coordinator,
             self.administrator,
         ):
-            with self.subTest(evidence_actor=actor.username), self.assertRaises(
-                ValidationError
-            ):
-                WorkOrderResolutionEvidence.objects.create(
-                    work_order=active,
-                    uploaded_by=actor,
-                    file=self.valid_image(f"forged-{actor.pk}.png"),
-                )
             with self.subTest(actor=actor.username), self.assertRaises(ValidationError):
-                active.submit_resolution(actor, "Forged resolution")
+                active.submit_resolution(
+                    actor,
+                    "Forged resolution",
+                    evidence_file=self.valid_image(f"forged-{actor.pk}.png"),
+                )
 
     def test_resolution_evidence_download_inherits_parent_authorization(self):
         work_order = self.started_work_order()
         self.record_required_work_details(work_order)
-        evidence = self.add_evidence(work_order)
-        work_order.submit_resolution(self.technician, "Repair ready for verification.")
+        attempt = self.submit_valid_resolution(
+            work_order, "Repair ready for verification."
+        )
+        evidence = attempt.evidence.get()
         url = reverse("maintenance:work-order-evidence-view", args=[evidence.pk])
-        for actor in (self.technician, self.coordinator, self.administrator):
+        for actor in (
+            self.technician,
+            self.coordinator,
+            self.administrator,
+            self.requester,
+        ):
             self.client.force_login(actor)
             response = self.client.get(url)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response["X-Content-Type-Options"], "nosniff")
             self.assertTrue(b"".join(response.streaming_content))
-        for actor, expected in (
-            (self.other_technician, 404),
-            (self.requester, 403),
-        ):
+            for resource_closer in response._resource_closers:
+                resource_closer()
+            response._resource_closers.clear()
+        for actor, expected in ((self.other_technician, 404),):
             self.client.force_login(actor)
             self.assertEqual(self.client.get(url).status_code, expected)
         self.client.logout()
@@ -524,11 +544,10 @@ class ResolutionAndEvidenceTests(TechnicianWorkflowTestBase):
     def test_verification_pending_is_read_only_in_technician_detail(self):
         work_order = self.started_work_order()
         self.record_required_work_details(work_order)
-        self.add_evidence(work_order)
-        work_order.submit_resolution(self.technician, "Ready for verification.")
+        self.submit_valid_resolution(work_order, "Ready for verification.")
         self.client.force_login(self.technician)
         response = self.client.get(work_order.get_absolute_url())
-        self.assertContains(response, "Technician execution is now read-only")
+        self.assertContains(response, "Technician execution is read-only")
         self.assertNotContains(response, ">Start Work<")
         self.assertNotContains(response, ">Put On Hold<")
         self.assertNotContains(response, ">Submit Resolution<")
@@ -542,6 +561,9 @@ class TechnicianWorkflowConcurrencyTests(TransactionTestCase):
     reset_sequences = True
 
     def setUp(self):
+        self.media_directory = tempfile.TemporaryDirectory()
+        self.settings_override = override_settings(MEDIA_ROOT=self.media_directory.name)
+        self.settings_override.enable()
         self.requester = User.objects.create_user(
             username="concurrent-requester",
             password="test-password",
@@ -558,7 +580,7 @@ class TechnicianWorkflowConcurrencyTests(TransactionTestCase):
             software_role=User.SoftwareRole.MAINTENANCE_TECHNICIAN,
         )
         category = AssetCategory.objects.create(code="CON-ASSET", name="Concurrent Asset")
-        facility = Facility.objects.create(
+        self.facility = Facility.objects.create(
             code="CON-ROOM",
             name="Concurrent Test Room",
             facility_type=Facility.FacilityType.CLASSROOM,
@@ -567,9 +589,9 @@ class TechnicianWorkflowConcurrencyTests(TransactionTestCase):
             asset_code="CON-ASSET-01",
             name="Concurrent Test Asset",
             category=category,
-            facility=facility,
+            facility=self.facility,
         )
-        maintenance_category = MaintenanceCategory.objects.create(
+        self.maintenance_category = MaintenanceCategory.objects.create(
             code="CON-MAINT", name="Concurrent Maintenance"
         )
         coordinator_scope = ResponsibilityScope.objects.create(
@@ -592,17 +614,17 @@ class TechnicianWorkflowConcurrencyTests(TransactionTestCase):
         )
         FacilityScopeBinding.objects.create(
             responsibility_scope=coordinator_scope,
-            facility=facility,
+            facility=self.facility,
         )
         FacilityScopeBinding.objects.create(
             responsibility_scope=technician_scope,
-            facility=facility,
+            facility=self.facility,
         )
         maintenance_request = MaintenanceRequest.objects.create(
             requester=self.requester,
-            facility=facility,
+            facility=self.facility,
             asset=self.asset,
-            category=maintenance_category,
+            category=self.maintenance_category,
             title="Concurrent start transition test",
             description="Two simultaneous start submissions must produce one transition.",
         )
@@ -618,6 +640,12 @@ class TechnicianWorkflowConcurrencyTests(TransactionTestCase):
         self.url = reverse(
             "maintenance:work-order-start", args=[self.work_order.reference]
         )
+
+    def tearDown(self):
+        close_old_connections()
+        self.settings_override.disable()
+        self.media_directory.cleanup()
+        super().tearDown()
 
     def post_start(self):
         close_old_connections()
@@ -637,3 +665,108 @@ class TechnicianWorkflowConcurrencyTests(TransactionTestCase):
         self.assertEqual(self.work_order.status, WorkOrder.Status.IN_PROGRESS)
         self.assertIsNotNone(self.work_order.started_at)
         self.assertEqual(self.asset.status, Asset.Status.UNDER_MAINTENANCE)
+
+    def prepare_pending_resolution(self):
+        self.work_order.start_work(self.technician)
+        self.work_order.update_work_details(
+            self.technician,
+            diagnosis="Concurrent diagnosis",
+            repair_action="Concurrent repair action",
+        )
+
+    def submit_resolution_concurrently(self, marker):
+        close_old_connections()
+        try:
+            work_order = WorkOrder.objects.get(pk=self.work_order.pk)
+            technician = User.objects.get(pk=self.technician.pk)
+            work_order.submit_resolution(
+                technician,
+                f"Concurrent resolution {marker}",
+                evidence_file=SimpleUploadedFile(
+                    f"concurrent-{marker}.png",
+                    b"\x89PNG\r\n\x1a\nconcurrent-evidence",
+                    content_type="image/png",
+                ),
+            )
+            return "accepted"
+        except (IntegrityError, ValidationError):
+            return "rejected"
+        finally:
+            close_old_connections()
+
+    def test_concurrent_resolution_submissions_create_one_numbered_attempt(self):
+        self.prepare_pending_resolution()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(self.submit_resolution_concurrently, ("a", "b")))
+        self.work_order.refresh_from_db()
+        self.assertCountEqual(results, ["accepted", "rejected"])
+        self.assertEqual(self.work_order.status, WorkOrder.Status.VERIFICATION_PENDING)
+        self.assertEqual(
+            list(self.work_order.resolution_attempts.values_list("attempt_number", flat=True)),
+            [1],
+        )
+
+    def verify_concurrently(self, marker):
+        close_old_connections()
+        try:
+            work_order = WorkOrder.objects.get(pk=self.work_order.pk)
+            requester = User.objects.get(pk=self.requester.pk)
+            work_order.verify_resolution(
+                requester,
+                WorkOrderVerification.Outcome.FIXED,
+                f"Concurrent verification {marker}",
+            )
+            return "accepted"
+        except (IntegrityError, ValidationError):
+            return "rejected"
+        finally:
+            close_old_connections()
+
+    def test_concurrent_verification_accepts_exactly_one_decision(self):
+        self.prepare_pending_resolution()
+        self.work_order.submit_resolution(
+            self.technician,
+            "Ready for concurrent verification",
+            evidence_file=SimpleUploadedFile(
+                "concurrent-verification.png",
+                b"\x89PNG\r\n\x1a\nverification-evidence",
+                content_type="image/png",
+            ),
+        )
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(self.verify_concurrently, ("a", "b")))
+        self.work_order.refresh_from_db()
+        self.assertCountEqual(results, ["accepted", "rejected"])
+        self.assertEqual(self.work_order.status, WorkOrder.Status.CLOSED)
+        self.assertEqual(self.work_order.verifications.count(), 1)
+
+    def complete_pm_concurrently(self, marker):
+        close_old_connections()
+        try:
+            plan = PreventiveMaintenancePlan.objects.get(pk=self.pm_plan.pk)
+            technician = User.objects.get(pk=self.technician.pk)
+            plan.complete(technician, f"Concurrent PM completion {marker}")
+            return "accepted"
+        except (IntegrityError, ValidationError):
+            return "rejected"
+        finally:
+            close_old_connections()
+
+    def test_concurrent_pm_completion_records_one_occurrence(self):
+        self.pm_plan = PreventiveMaintenancePlan.objects.create(
+            title="Concurrent preventive inspection",
+            facility=self.facility,
+            asset=self.asset,
+            category=self.maintenance_category,
+            instructions="Inspect the concurrent test asset.",
+            interval_days=30,
+            next_due_at=timezone.now() - timedelta(minutes=1),
+            assigned_technician=self.technician,
+            created_by=self.coordinator,
+        )
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(self.complete_pm_concurrently, ("a", "b")))
+        self.pm_plan.refresh_from_db()
+        self.assertCountEqual(results, ["accepted", "rejected"])
+        self.assertEqual(self.pm_plan.completions.count(), 1)
+        self.assertGreater(self.pm_plan.next_due_at, timezone.now())

@@ -9,15 +9,16 @@
         <h1 class="h2 mb-1">{{ facility.name }}</h1>
         <p class="text-body-secondary mb-0">{{ facility.get_facility_type_display }}</p>
     </div>
-    {% if can_manage %}
         <div class="d-flex gap-2">
+            <a class="btn btn-outline-primary" href="{% url 'maintenance:facility-maintenance-history' facility.code %}">Maintenance History</a>
+    {% if can_manage %}
             <a class="btn btn-outline-primary" href="{% url 'facilities:facility-update' facility.code %}">Edit</a>
             <form method="post" action="{% url 'facilities:facility-toggle-active' facility.code %}">
                 {% csrf_token %}
                 <button class="btn btn-outline-{% if facility.is_active %}danger{% else %}success{% endif %}" type="submit">{% if facility.is_active %}Deactivate{% else %}Activate{% endif %}</button>
             </form>
-        </div>
     {% endif %}
+        </div>
 </div>
 
 <div class="row g-4">

@@ -85,14 +85,64 @@ urlpatterns = [
         name="work-order-resume",
     ),
     path(
+        "work-orders/<uuid:reference>/resume-reopened/",
+        views.WorkOrderResumeReopenedView.as_view(),
+        name="work-order-resume-reopened",
+    ),
+    path(
         "work-orders/<uuid:reference>/resolution/",
         views.WorkOrderResolutionView.as_view(),
         name="work-order-resolution",
     ),
     path(
+        "work-orders/<uuid:reference>/verify/",
+        views.WorkOrderVerificationView.as_view(),
+        name="work-order-verify",
+    ),
+    path(
+        "work-orders/<uuid:reference>/history/",
+        views.WorkOrderHistoryView.as_view(),
+        name="work-order-history",
+    ),
+    path(
         "work-order-evidence/<int:pk>/",
         views.WorkOrderResolutionEvidenceView.as_view(),
         name="work-order-evidence-view",
+    ),
+    path(
+        "history/assets/<str:asset_code>/",
+        views.AssetMaintenanceHistoryView.as_view(),
+        name="asset-maintenance-history",
+    ),
+    path(
+        "history/facilities/<str:code>/",
+        views.FacilityMaintenanceHistoryView.as_view(),
+        name="facility-maintenance-history",
+    ),
+    path(
+        "preventive-maintenance/",
+        views.PreventiveMaintenancePlanListView.as_view(),
+        name="pm-list",
+    ),
+    path(
+        "preventive-maintenance/new/",
+        views.PreventiveMaintenancePlanCreateView.as_view(),
+        name="pm-create",
+    ),
+    path(
+        "preventive-maintenance/<int:pk>/",
+        views.PreventiveMaintenancePlanDetailView.as_view(),
+        name="pm-detail",
+    ),
+    path(
+        "preventive-maintenance/<int:pk>/edit/",
+        views.PreventiveMaintenancePlanUpdateView.as_view(),
+        name="pm-update",
+    ),
+    path(
+        "preventive-maintenance/<int:pk>/complete/",
+        views.PreventiveMaintenanceCompletionView.as_view(),
+        name="pm-complete",
     ),
     path("categories/", views.MaintenanceCategoryListView.as_view(), name="category-list"),
     path(

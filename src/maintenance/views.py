@@ -4,6 +4,7 @@ import mimetypes
 from pathlib import Path
 
 from django.contrib import messages
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -17,11 +18,14 @@ from django.views.generic import CreateView, DetailView, ListView, UpdateView
 
 from accounts.models import User
 from accounts.permissions import AdministratorRequiredMixin
-from facilities.models import Facility
+from facilities.models import Asset, Facility
+from facilities.permissions import assets_visible_to, facilities_visible_to
 
 from .forms import (
     MaintenanceCategoryForm,
     MaintenanceRequestForm,
+    PreventiveMaintenanceCompletionForm,
+    PreventiveMaintenancePlanForm,
     RejectMaintenanceRequestForm,
     WorkOrderAssignmentForm,
     WorkOrderCreateForm,
@@ -29,25 +33,34 @@ from .forms import (
     WorkOrderHoldForm,
     WorkOrderMaintenanceNoteForm,
     WorkOrderResolutionForm,
+    WorkOrderVerificationForm,
 )
 from .models import (
     MaintenanceCategory,
     MaintenanceRequest,
     MaintenanceRequestAttachment,
+    PreventiveMaintenancePlan,
     WorkOrder,
     WorkOrderMaintenanceNote,
+    WorkOrderResolutionAttempt,
     WorkOrderResolutionEvidence,
 )
 from .permissions import (
     CoordinatorRequiredMixin,
     MaintenanceRequestAccessMixin,
+    PreventiveMaintenanceAccessMixin,
     RequesterRequiredMixin,
     WorkOrderAccessMixin,
     can_assign_work_order,
     can_create_work_order,
     can_execute_work_order,
+    can_complete_preventive_maintenance,
+    can_manage_preventive_maintenance,
     can_review_maintenance_request,
+    can_verify_as_requester,
     maintenance_requests_visible_to,
+    preventive_maintenance_plans_visible_to,
+    work_order_history_visible_to,
     work_orders_visible_to,
 )
 
@@ -138,6 +151,7 @@ class MaintenanceRequestDetailView(MaintenanceRequestAccessMixin, DetailView):
         context["reject_form"] = RejectMaintenanceRequestForm()
         context["work_order"] = None
         if self.request.user.software_role in {
+            User.SoftwareRole.REQUESTER,
             User.SoftwareRole.FACILITY_COORDINATOR,
             User.SoftwareRole.ADMINISTRATOR,
         }:
@@ -398,7 +412,11 @@ class WorkOrderDetailView(WorkOrderAccessMixin, DetailView):
             "assigned_technician",
             "assigned_by",
             "resolution_submitted_by",
-        ).prefetch_related("maintenance_notes", "resolution_evidence")
+        ).prefetch_related(
+            "maintenance_notes",
+            "resolution_attempts__evidence",
+            "resolution_attempts__verification",
+        )
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -418,6 +436,9 @@ class WorkOrderDetailView(WorkOrderAccessMixin, DetailView):
         context["can_resume"] = can_execute_work_order(
             self.request.user, self.object
         ) and self.object.status == WorkOrder.Status.ON_HOLD
+        context["can_resume_reopened"] = can_execute_work_order(
+            self.request.user, self.object
+        ) and self.object.status == WorkOrder.Status.REOPENED
         return context
 
 
@@ -690,6 +711,19 @@ class WorkOrderResumeView(TechnicianWorkOrderMixin, View):
         return redirect("maintenance:work-order-detail", reference=reference)
 
 
+class WorkOrderResumeReopenedView(TechnicianWorkOrderMixin, View):
+    def post(self, request, reference):
+        try:
+            with transaction.atomic():
+                work_order = self.get_work_order(reference, lock=True)
+                work_order.resume_reopened_work(request.user)
+        except ValidationError as error:
+            messages.error(request, validation_message(error))
+        else:
+            messages.success(request, "Reopened work resumed In Progress.")
+        return redirect("maintenance:work-order-detail", reference=reference)
+
+
 class WorkOrderResolutionView(TechnicianWorkOrderMixin, View):
     template_name = "maintenance/work_order_resolution_form.html"
 
@@ -713,23 +747,16 @@ class WorkOrderResolutionView(TechnicianWorkOrderMixin, View):
         if not form.is_valid():
             return self.render_form(work_order, form)
 
-        evidence = None
         try:
             with transaction.atomic():
                 work_order = self.get_work_order(reference, lock=True)
-                evidence = WorkOrderResolutionEvidence(
-                    work_order=work_order,
-                    uploaded_by=request.user,
-                    file=form.cleaned_data["evidence"],
+                work_order.submit_resolution(
+                    request.user,
+                    form.cleaned_data["resolution_summary"],
+                    evidence_file=form.cleaned_data["evidence"],
                     caption=form.cleaned_data["caption"],
                 )
-                evidence.save()
-                work_order.submit_resolution(
-                    request.user, form.cleaned_data["resolution_summary"]
-                )
         except (OSError, ValidationError) as error:
-            if evidence and evidence.file:
-                evidence.file.delete(save=False)
             message = (
                 validation_message(error)
                 if isinstance(error, ValidationError)
@@ -745,11 +772,16 @@ class WorkOrderResolutionView(TechnicianWorkOrderMixin, View):
         return redirect(work_order)
 
 
-class WorkOrderResolutionEvidenceView(WorkOrderAccessMixin, View):
+class WorkOrderResolutionEvidenceView(LoginRequiredMixin, View):
     def get(self, request, pk):
         evidence = get_object_or_404(
-            WorkOrderResolutionEvidence.objects.select_related("work_order").filter(
-                work_order__in=work_orders_visible_to(request.user)
+            WorkOrderResolutionEvidence.objects.select_related(
+                "resolution_attempt",
+                "resolution_attempt__work_order",
+            ).filter(
+                resolution_attempt__work_order__in=work_order_history_visible_to(
+                    request.user
+                )
             ),
             pk=pk,
         )
@@ -764,3 +796,329 @@ class WorkOrderResolutionEvidenceView(WorkOrderAccessMixin, View):
         )
         response["X-Content-Type-Options"] = "nosniff"
         return response
+
+
+class WorkOrderVerificationView(RequesterRequiredMixin, View):
+    template_name = "maintenance/work_order_verification_form.html"
+
+    def get_work_order(self, reference, lock=False):
+        queryset = WorkOrder.objects.filter(
+            maintenance_request__requester=self.request.user
+        ).select_related(
+            "maintenance_request",
+            "maintenance_request__requester",
+            "maintenance_request__facility",
+            "maintenance_request__asset",
+            "assigned_technician",
+            "resolution_submitted_by",
+        ).prefetch_related("resolution_attempts__evidence")
+        if lock:
+            queryset = queryset.select_for_update(of=("self",))
+        return get_object_or_404(queryset, reference=reference)
+
+    def pending_attempt(self, work_order):
+        return work_order.resolution_attempts.filter(
+            verification__isnull=True
+        ).order_by("-attempt_number").first()
+
+    def render_form(self, work_order, form):
+        return render(
+            self.request,
+            self.template_name,
+            {
+                "work_order": work_order,
+                "resolution_attempt": self.pending_attempt(work_order),
+                "form": form,
+            },
+        )
+
+    def get(self, request, reference):
+        work_order = self.get_work_order(reference)
+        if not can_verify_as_requester(request.user, work_order):
+            messages.error(request, "This Work Order is not awaiting your verification.")
+            return redirect(work_order.maintenance_request)
+        return self.render_form(work_order, WorkOrderVerificationForm())
+
+    def post(self, request, reference):
+        work_order = self.get_work_order(reference)
+        form = WorkOrderVerificationForm(request.POST)
+        if not form.is_valid():
+            return self.render_form(work_order, form)
+        try:
+            with transaction.atomic():
+                work_order = self.get_work_order(reference, lock=True)
+                work_order.verify_resolution(
+                    request.user,
+                    form.cleaned_data["outcome"],
+                    form.cleaned_data["comment"],
+                )
+        except (IntegrityError, ValidationError) as error:
+            form.add_error(
+                None,
+                validation_message(error)
+                if isinstance(error, ValidationError)
+                else "This resolution has already been verified.",
+            )
+            return self.render_form(work_order, form)
+        messages.success(request, "Verification recorded with Work Order accountability.")
+        return redirect(work_order.maintenance_request)
+
+
+class WorkOrderHistoryView(LoginRequiredMixin, View):
+    def get(self, request, reference):
+        work_order = get_object_or_404(
+            work_order_history_visible_to(request.user)
+            .select_related(
+                "maintenance_request",
+                "maintenance_request__requester",
+                "maintenance_request__facility",
+                "maintenance_request__asset",
+                "maintenance_request__category",
+                "created_by",
+                "assigned_technician",
+                "assigned_by",
+            )
+            .prefetch_related(
+                "maintenance_notes",
+                "resolution_attempts__submitted_by",
+                "resolution_attempts__evidence",
+                "resolution_attempts__verification__verifier",
+            ),
+            reference=reference,
+        )
+        return render(
+            request,
+            "maintenance/work_order_history.html",
+            {"work_order": work_order},
+        )
+
+
+class AssetMaintenanceHistoryView(LoginRequiredMixin, View):
+    def get(self, request, asset_code):
+        asset = get_object_or_404(
+            assets_visible_to(request.user).select_related("facility", "category"),
+            asset_code=asset_code,
+        )
+        work_orders = (
+            work_order_history_visible_to(request.user)
+            .filter(maintenance_request__asset=asset)
+            .select_related(
+                "maintenance_request",
+                "maintenance_request__category",
+                "assigned_technician",
+            )
+            .prefetch_related("resolution_attempts__verification")
+        )
+        return render(
+            request,
+            "maintenance/asset_maintenance_history.html",
+            {"asset": asset, "work_orders": work_orders},
+        )
+
+
+class FacilityMaintenanceHistoryView(LoginRequiredMixin, View):
+    def get(self, request, code):
+        facility = get_object_or_404(facilities_visible_to(request.user), code=code)
+        work_orders = (
+            work_order_history_visible_to(request.user)
+            .filter(maintenance_request__facility=facility)
+            .select_related(
+                "maintenance_request",
+                "maintenance_request__asset",
+                "maintenance_request__category",
+                "assigned_technician",
+            )
+            .prefetch_related("resolution_attempts__verification")
+        )
+        return render(
+            request,
+            "maintenance/facility_maintenance_history.html",
+            {"facility": facility, "work_orders": work_orders},
+        )
+
+
+class PreventiveMaintenancePlanListView(PreventiveMaintenanceAccessMixin, ListView):
+    model = PreventiveMaintenancePlan
+    template_name = "maintenance/preventive_maintenance_list.html"
+    context_object_name = "plans"
+    paginate_by = 25
+
+    def authorized_queryset(self):
+        return preventive_maintenance_plans_visible_to(self.request.user)
+
+    def get_queryset(self):
+        queryset = self.authorized_queryset().select_related(
+            "facility", "asset", "category", "assigned_technician", "created_by"
+        )
+        facility = self.request.GET.get("facility", "").strip()
+        asset = self.request.GET.get("asset", "").strip()
+        active = self.request.GET.get("active", "").strip()
+        due = self.request.GET.get("due", "").strip()
+        if facility:
+            queryset = queryset.filter(facility__code=facility)
+        if asset:
+            queryset = queryset.filter(asset__asset_code=asset)
+        if active in {"yes", "no"}:
+            queryset = queryset.filter(is_active=active == "yes")
+        if due == "yes":
+            queryset = queryset.filter(is_active=True, next_due_at__lte=timezone.now())
+        elif due == "no":
+            queryset = queryset.filter(
+                Q(is_active=False) | Q(next_due_at__gt=timezone.now())
+            )
+        return queryset
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        authorized = self.authorized_queryset()
+        context["facility_options"] = Facility.objects.filter(
+            preventive_maintenance_plans__in=authorized
+        ).distinct()
+        context["asset_options"] = Asset.objects.filter(
+            preventive_maintenance_plans__in=authorized
+        ).distinct()
+        context["can_create"] = self.request.user.software_role in {
+            User.SoftwareRole.FACILITY_COORDINATOR,
+            User.SoftwareRole.ADMINISTRATOR,
+        }
+        return context
+
+
+class PreventiveMaintenancePlanDetailView(PreventiveMaintenanceAccessMixin, DetailView):
+    model = PreventiveMaintenancePlan
+    template_name = "maintenance/preventive_maintenance_detail.html"
+    context_object_name = "plan"
+
+    def get_queryset(self):
+        return preventive_maintenance_plans_visible_to(self.request.user).select_related(
+            "facility", "asset", "category", "assigned_technician", "created_by"
+        ).prefetch_related("completions__completed_by")
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["can_manage"] = can_manage_preventive_maintenance(
+            self.request.user, self.object.facility
+        )
+        context["can_complete"] = can_complete_preventive_maintenance(
+            self.request.user, self.object
+        ) and self.object.is_due
+        return context
+
+
+class PreventiveMaintenancePlanCreateView(LoginRequiredMixin, View):
+    template_name = "maintenance/preventive_maintenance_form.html"
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated and request.user.software_role not in {
+            User.SoftwareRole.FACILITY_COORDINATOR,
+            User.SoftwareRole.ADMINISTRATOR,
+        }:
+            raise PermissionDenied
+        return super().dispatch(request, *args, **kwargs)
+
+    def render_form(self, form):
+        return render(request=self.request, template_name=self.template_name, context={"form": form})
+
+    def get(self, request):
+        return self.render_form(PreventiveMaintenancePlanForm(user=request.user))
+
+    def post(self, request):
+        form = PreventiveMaintenancePlanForm(request.POST, user=request.user)
+        if not form.is_valid():
+            return self.render_form(form)
+        plan = form.save(commit=False)
+        plan.created_by = request.user
+        try:
+            plan.save()
+        except ValidationError as error:
+            form.add_error(None, validation_message(error))
+            return self.render_form(form)
+        messages.success(request, "Preventive Maintenance plan created.")
+        return redirect(plan)
+
+
+class PreventiveMaintenancePlanUpdateView(PreventiveMaintenanceAccessMixin, View):
+    template_name = "maintenance/preventive_maintenance_form.html"
+
+    def get_plan(self, pk):
+        plan = get_object_or_404(
+            preventive_maintenance_plans_visible_to(self.request.user), pk=pk
+        )
+        if not can_manage_preventive_maintenance(self.request.user, plan.facility):
+            raise PermissionDenied
+        return plan
+
+    def render_form(self, plan, form):
+        return render(
+            self.request,
+            self.template_name,
+            {"plan": plan, "form": form},
+        )
+
+    def get(self, request, pk):
+        plan = self.get_plan(pk)
+        return self.render_form(
+            plan, PreventiveMaintenancePlanForm(instance=plan, user=request.user)
+        )
+
+    def post(self, request, pk):
+        plan = self.get_plan(pk)
+        form = PreventiveMaintenancePlanForm(
+            request.POST, instance=plan, user=request.user
+        )
+        if not form.is_valid():
+            return self.render_form(plan, form)
+        try:
+            form.save()
+        except ValidationError as error:
+            form.add_error(None, validation_message(error))
+            return self.render_form(plan, form)
+        messages.success(request, "Preventive Maintenance plan updated.")
+        return redirect(plan)
+
+
+class PreventiveMaintenanceCompletionView(PreventiveMaintenanceAccessMixin, View):
+    template_name = "maintenance/preventive_maintenance_completion_form.html"
+
+    def get_plan(self, pk):
+        plan = get_object_or_404(
+            preventive_maintenance_plans_visible_to(self.request.user).select_related(
+                "facility", "assigned_technician"
+            ),
+            pk=pk,
+        )
+        if not can_complete_preventive_maintenance(self.request.user, plan):
+            raise PermissionDenied
+        return plan
+
+    def render_form(self, plan, form):
+        return render(
+            self.request,
+            self.template_name,
+            {"plan": plan, "form": form},
+        )
+
+    def get(self, request, pk):
+        plan = self.get_plan(pk)
+        if not plan.is_due:
+            messages.error(request, "This PM occurrence is not due yet.")
+            return redirect(plan)
+        return self.render_form(plan, PreventiveMaintenanceCompletionForm())
+
+    def post(self, request, pk):
+        plan = self.get_plan(pk)
+        form = PreventiveMaintenanceCompletionForm(request.POST)
+        if not form.is_valid():
+            return self.render_form(plan, form)
+        try:
+            plan.complete(request.user, form.cleaned_data["note"])
+        except (IntegrityError, ValidationError) as error:
+            form.add_error(
+                None,
+                validation_message(error)
+                if isinstance(error, ValidationError)
+                else "This PM occurrence was already completed.",
+            )
+            return self.render_form(plan, form)
+        messages.success(request, "PM completion recorded and next due date advanced.")
+        return redirect(plan)

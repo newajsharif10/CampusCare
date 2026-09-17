@@ -6,7 +6,7 @@ from accounts.models import ResponsibilityAssignment, User
 from accounts.permissions import is_campuscare_administrator
 from facilities.permissions import facilities_visible_to
 
-from .models import MaintenanceRequest, WorkOrder
+from .models import MaintenanceRequest, PreventiveMaintenancePlan, WorkOrder
 
 
 REQUEST_ACCESS_ROLES = {
@@ -87,6 +87,15 @@ def work_orders_visible_to(user):
     return WorkOrder.objects.none()
 
 
+def work_order_history_visible_to(user):
+    """Role-safe history visibility, including a Requester's own Work Orders."""
+    if not user.is_authenticated:
+        return WorkOrder.objects.none()
+    if user.software_role == User.SoftwareRole.REQUESTER:
+        return WorkOrder.objects.filter(maintenance_request__requester=user)
+    return work_orders_visible_to(user)
+
+
 def can_create_work_order(user, maintenance_request):
     return bool(
         user.is_authenticated
@@ -144,6 +153,22 @@ def can_execute_work_order(user, work_order):
     )
 
 
+def can_verify_as_requester(user, work_order):
+    return bool(
+        user
+        and user.is_authenticated
+        and user.is_active
+        and user.software_role == User.SoftwareRole.REQUESTER
+        and work_order.status == WorkOrder.Status.VERIFICATION_PENDING
+        and work_order.maintenance_request.requester_id == user.pk
+        and user.pk
+        not in {
+            work_order.assigned_technician_id,
+            work_order.resolution_submitted_by_id,
+        }
+    )
+
+
 def can_assign_work_order(user, work_order):
     return bool(
         user.is_authenticated
@@ -160,3 +185,63 @@ def can_assign_work_order(user, work_order):
 class WorkOrderAccessMixin(LoginRequiredMixin, UserPassesTestMixin):
     def test_func(self):
         return can_access_work_orders(self.request.user)
+
+
+def can_access_preventive_maintenance(user):
+    return bool(
+        user.is_authenticated
+        and user.software_role
+        in {
+            User.SoftwareRole.FACILITY_COORDINATOR,
+            User.SoftwareRole.MAINTENANCE_TECHNICIAN,
+            User.SoftwareRole.ADMINISTRATOR,
+        }
+    )
+
+
+def preventive_maintenance_plans_visible_to(user):
+    if not user.is_authenticated:
+        return PreventiveMaintenancePlan.objects.none()
+    if is_campuscare_administrator(user):
+        return PreventiveMaintenancePlan.objects.all()
+    if user.software_role == User.SoftwareRole.FACILITY_COORDINATOR:
+        return PreventiveMaintenancePlan.objects.filter(
+            facility__in=facilities_visible_to(user)
+        )
+    if user.software_role == User.SoftwareRole.MAINTENANCE_TECHNICIAN:
+        return PreventiveMaintenancePlan.objects.filter(
+            assigned_technician=user,
+            facility__in=facilities_visible_to(user),
+        )
+    return PreventiveMaintenancePlan.objects.none()
+
+
+def can_manage_preventive_maintenance(user, facility):
+    return bool(
+        user
+        and user.is_authenticated
+        and user.is_active
+        and (
+            is_campuscare_administrator(user)
+            or (
+                user.software_role == User.SoftwareRole.FACILITY_COORDINATOR
+                and facilities_visible_to(user).filter(pk=facility.pk).exists()
+            )
+        )
+    )
+
+
+def can_complete_preventive_maintenance(user, plan):
+    return bool(
+        user
+        and user.is_authenticated
+        and user.is_active
+        and user.software_role == User.SoftwareRole.MAINTENANCE_TECHNICIAN
+        and plan.assigned_technician_id == user.pk
+        and technicians_eligible_for_facility(plan.facility).filter(pk=user.pk).exists()
+    )
+
+
+class PreventiveMaintenanceAccessMixin(LoginRequiredMixin, UserPassesTestMixin):
+    def test_func(self):
+        return can_access_preventive_maintenance(self.request.user)
