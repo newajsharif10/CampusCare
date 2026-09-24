@@ -3,12 +3,16 @@
 {% block title %}Work Orders | CampusCare{% endblock %}
 
 {% block content %}
-<div class="mb-4">
-    <h1 class="h2 mb-1">Work Orders</h1>
+<header class="page-header">
+    <div>
+    <div class="page-header__eyebrow">Authorized maintenance</div>
+    <h1>Work Orders</h1>
     <p class="text-body-secondary mb-0">Authorized maintenance work visible to your role and current responsibility.</p>
-</div>
+    </div>
+</header>
 
-<form method="get" class="card card-body mb-4">
+
+<form method="get" class="card card-body filter-panel mb-4">
     <div class="row g-3 align-items-end">
         <div class="col-lg-4"><label class="form-label" for="id_q">Search</label><input class="form-control" id="id_q" name="q" value="{{ request.GET.q }}" placeholder="WO reference, request, or issue"></div>
         <div class="col-md-4 col-lg-2"><label class="form-label" for="id_status">Status</label><select class="form-select" id="id_status" name="status"><option value="">All</option>{% for value, label in work_order_statuses %}<option value="{{ value }}" {% if request.GET.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
@@ -24,9 +28,9 @@
 <div class="card shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
     <thead><tr><th>Reference</th><th>Issue</th><th>Facility / Asset</th><th>Category</th><th>Priority</th><th>Status</th><th>Due</th><th>Technician</th>{% if is_technician %}<th>Next action</th>{% endif %}</tr></thead>
     <tbody>{% for item in work_orders %}<tr>
-        <td><a href="{{ item.get_absolute_url }}">WO-{{ item.reference }}</a></td><td>{{ item.maintenance_request.title }}</td><td>{{ item.maintenance_request.facility.name }}<br><small class="text-body-secondary">{{ item.maintenance_request.asset|default:"No registered Asset" }}</small></td><td>{{ item.maintenance_request.category.name }}</td><td>{{ item.get_priority_display }}</td><td>{{ item.get_status_display }}{% if item.is_overdue %} <span class="badge text-bg-danger">Overdue</span>{% endif %}</td><td>{{ item.due_at|date:"Y-m-d H:i" }}</td><td>{{ item.assigned_technician.username|default:"Unassigned" }}</td>
+        <td><a href="{{ item.get_absolute_url }}">WO-{{ item.reference }}</a></td><td>{{ item.maintenance_request.title }}</td><td>{{ item.maintenance_request.facility.name }}<br><small class="text-body-secondary">{{ item.maintenance_request.asset|default:"No registered Asset" }}</small></td><td>{{ item.maintenance_request.category.name }}</td><td>{{ item.get_priority_display }}</td><td><span class="badge text-bg-secondary">{{ item.get_status_display }}</span>{% if item.is_overdue %} <span class="badge text-bg-danger">Overdue</span>{% endif %}</td><td>{{ item.due_at|date:"M j, Y H:i" }}</td><td>{{ item.assigned_technician.username|default:"Unassigned" }}</td>
         {% if is_technician %}<td>{% if item.status == "assigned" %}Start Work{% elif item.status == "in_progress" %}Update / Hold / Resolve{% elif item.status == "on_hold" %}Resume{% elif item.status == "verification_pending" %}Await verification{% elif item.status == "reopened" %}Resume reopened work{% elif item.status == "closed" %}Closed{% else %}None{% endif %}</td>{% endif %}
-    </tr>{% empty %}<tr><td colspan="9" class="text-center text-body-secondary py-4">No authorized Work Orders match these filters.</td></tr>{% endfor %}</tbody>
+    </tr>{% empty %}<tr><td colspan="9" class="empty-state">No authorized Work Orders match these filters. Clear the filters to review the full authorized queue.</td></tr>{% endfor %}</tbody>
 </table></div></div>
 
 {% if is_paginated %}<nav class="mt-4" aria-label="Work Order pages"><ul class="pagination justify-content-center">

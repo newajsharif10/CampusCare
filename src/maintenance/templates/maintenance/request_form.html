@@ -5,14 +5,15 @@
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-lg-8">
-        <div class="d-flex justify-content-between align-items-center mb-4">
+        <header class="page-header">
             <div>
-                <h1 class="h2 mb-1">Report a maintenance issue</h1>
+                <div class="page-header__eyebrow">New issue report</div>
+                <h1>Report a maintenance issue</h1>
                 <p class="text-body-secondary mb-0">The report starts as Submitted and does not create authorized maintenance work.</p>
             </div>
             <a class="btn btn-outline-secondary" href="{% url 'maintenance:request-list' %}">Back</a>
-        </div>
-        <form method="post" enctype="multipart/form-data" class="card card-body shadow-sm">
+        </header>
+        <form method="post" enctype="multipart/form-data" class="card card-body shadow-sm" novalidate>
             {% csrf_token %}
             {% if form.non_field_errors %}
                 <div class="alert alert-warning">{{ form.non_field_errors }}</div>
@@ -34,7 +35,8 @@
                     </div>
                 {% endif %}
             {% endfor %}
-            <button class="btn btn-primary align-self-start" type="submit">Submit Maintenance Request</button>
+            <p class="small text-body-secondary">Fields marked with an asterisk are required. Review the selected Facility and Asset before submitting.</p>
+            <button class="btn btn-primary align-self-start" type="submit">Submit maintenance request</button>
         </form>
     </div>
 </div>

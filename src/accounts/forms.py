@@ -1,9 +1,20 @@
 """Server-validated forms for responsibility management."""
 
 from django import forms
+from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.core.exceptions import ValidationError
 
 from .models import ResponsibilityAssignment, ResponsibilityScope, User
+
+
+def apply_bootstrap_fields(form):
+    for field in form.fields.values():
+        if isinstance(field.widget, forms.CheckboxInput):
+            field.widget.attrs["class"] = "form-check-input"
+        elif isinstance(field.widget, (forms.Select, forms.RadioSelect)):
+            field.widget.attrs["class"] = "form-select"
+        else:
+            field.widget.attrs["class"] = "form-control"
 
 
 class DateTimeLocalInput(forms.DateTimeInput):
@@ -13,11 +24,7 @@ class DateTimeLocalInput(forms.DateTimeInput):
 class BootstrapModelForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        for field in self.fields.values():
-            if isinstance(field.widget, forms.CheckboxInput):
-                field.widget.attrs["class"] = "form-check-input"
-            else:
-                field.widget.attrs["class"] = "form-control"
+        apply_bootstrap_fields(self)
 
 
 class ResponsibilityAssignmentCreateForm(BootstrapModelForm):
@@ -83,3 +90,92 @@ class ResponsibilityAssignmentUpdateForm(BootstrapModelForm):
         super().__init__(*args, **kwargs)
         self.fields["starts_at"].input_formats = ["%Y-%m-%dT%H:%M"]
         self.fields["ends_at"].input_formats = ["%Y-%m-%dT%H:%M"]
+
+
+class CampusCareAuthenticationForm(AuthenticationForm):
+    """Credentials remain authoritative; workspace selection is visual context only."""
+
+    selected_workspace = forms.ChoiceField(
+        choices=User.SoftwareRole.choices,
+        required=False,
+        widget=forms.RadioSelect,
+        label="CampusCare workspace",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        apply_bootstrap_fields(self)
+
+
+class RequesterRegistrationForm(UserCreationForm):
+    email = forms.EmailField(required=True)
+
+    class Meta(UserCreationForm.Meta):
+        model = User
+        fields = ("first_name", "last_name", "username", "email")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        apply_bootstrap_fields(self)
+        self.fields["first_name"].required = True
+        self.fields["last_name"].required = True
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip().lower()
+        if User.objects.filter(email__iexact=email).exists():
+            raise ValidationError("An account already uses this email address.")
+        return email
+
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        user.software_role = User.SoftwareRole.REQUESTER
+        if commit:
+            user.save()
+        return user
+
+
+class UserAdministrationCreateForm(UserCreationForm):
+    email = forms.EmailField(required=True)
+
+    class Meta(UserCreationForm.Meta):
+        model = User
+        fields = (
+            "first_name",
+            "last_name",
+            "username",
+            "email",
+            "software_role",
+            "is_active",
+        )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        apply_bootstrap_fields(self)
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip().lower()
+        if User.objects.filter(email__iexact=email).exists():
+            raise ValidationError("An account already uses this email address.")
+        return email
+
+
+class UserAdministrationUpdateForm(BootstrapModelForm):
+    email = forms.EmailField(required=True)
+
+    class Meta:
+        model = User
+        fields = (
+            "first_name",
+            "last_name",
+            "username",
+            "email",
+            "software_role",
+            "is_active",
+        )
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip().lower()
+        duplicate = User.objects.filter(email__iexact=email).exclude(pk=self.instance.pk)
+        if duplicate.exists():
+            raise ValidationError("An account already uses this email address.")
+        return email

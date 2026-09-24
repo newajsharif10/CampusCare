@@ -18,6 +18,11 @@ urlpatterns = [
         name="asset-detail",
     ),
     path(
+        "assets/<str:asset_code>/qr/",
+        views.AssetQRCodeView.as_view(),
+        name="asset-qr",
+    ),
+    path(
         "assets/<str:asset_code>/edit/",
         views.AssetUpdateView.as_view(),
         name="asset-update",

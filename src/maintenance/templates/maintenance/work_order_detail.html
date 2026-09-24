@@ -3,12 +3,13 @@
 {% block title %}WO-{{ work_order.reference }} | CampusCare{% endblock %}
 
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+<header class="page-header">
     <div>
-        <div class="text-body-secondary small">WO-{{ work_order.reference }}</div>
-        <h1 class="h2 mb-2">{{ work_order.maintenance_request.title }}</h1>
+        <div class="page-header__eyebrow">Work Order WO-{{ work_order.reference }}</div>
+        <h1>{{ work_order.maintenance_request.title }}</h1>
         <span class="badge text-bg-primary fs-6">{{ work_order.get_status_display }}</span>
         {% if work_order.is_overdue %}<span class="badge text-bg-danger fs-6">Overdue</span>{% endif %}
+        {% if work_order.escalation_level %}<span class="badge text-bg-warning fs-6">{{ work_order.escalation_label }}</span>{% endif %}
     </div>
     <div class="d-flex flex-wrap gap-2">
         {% if can_assign %}<a class="btn btn-primary" href="{% url 'maintenance:work-order-assign' work_order.reference %}">Assign Technician</a>{% endif %}
@@ -29,7 +30,8 @@
         <a class="btn btn-outline-primary" href="{% url 'maintenance:work-order-history' work_order.reference %}">Full History</a>
         <a class="btn btn-outline-secondary" href="{% url 'maintenance:work-order-list' %}">Back to Work Orders</a>
     </div>
-</div>
+</header>
+
 
 {% if work_order.status == "verification_pending" %}
 <div class="alert alert-info">The Technician submitted this work for Requester verification. Technician execution is read-only while the decision is pending.</div>
@@ -39,7 +41,7 @@
 
 <div class="row g-4">
     <div class="col-lg-8">
-        <section class="card card-body shadow-sm mb-4">
+        <section class="record-section">
             <h2 class="h5">Authorized work context</h2>
             <dl class="row mb-0">
                 <dt class="col-sm-4">Maintenance Request</dt><dd class="col-sm-8">MR-{{ work_order.maintenance_request.reference }}</dd>
@@ -52,7 +54,7 @@
             </dl>
         </section>
 
-        <section class="card card-body shadow-sm mb-4">
+        <section class="record-section">
             <h2 class="h5">Technician maintenance record</h2>
             <dl class="row mb-0">
                 <dt class="col-sm-4">Diagnosis</dt><dd class="col-sm-8">{{ work_order.diagnosis|default:"Not recorded"|linebreaksbr }}</dd>
@@ -61,7 +63,7 @@
             </dl>
         </section>
 
-        <section class="card card-body shadow-sm mb-4">
+        <section class="record-section">
             <h2 class="h5">Progress notes</h2>
             {% if can_update_work %}
             <form method="post" action="{% url 'maintenance:work-order-note-add' work_order.reference %}" class="mb-3">
@@ -79,7 +81,7 @@
         </section>
 
         {% if work_order.resolution_attempts.all %}
-        <section class="card card-body shadow-sm mb-4">
+        <section class="record-section">
             <h2 class="h5">Resolution cycles</h2>
             {% for attempt in work_order.resolution_attempts.all %}
             <div class="border rounded p-3 mb-3">
@@ -95,7 +97,7 @@
     </div>
 
     <div class="col-lg-4">
-        <section class="card card-body shadow-sm mb-4">
+        <section class="record-aside mb-4">
             <h2 class="h5">Operational details</h2>
             <dl class="mb-0">
                 <dt>Official priority</dt><dd>{{ work_order.get_priority_display }}</dd>
@@ -110,7 +112,7 @@
             </dl>
         </section>
         {% if show_management %}
-        <section class="card card-body shadow-sm">
+        <section class="record-aside">
             <h2 class="h5">Accountability</h2>
             <dl class="mb-0">
                 <dt>Created by</dt><dd>{{ work_order.created_by.username }}</dd>
