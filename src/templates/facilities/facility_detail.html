@@ -3,10 +3,10 @@
 {% block title %}{{ facility.name }} · CampusCare{% endblock %}
 
 {% block content %}
-<header class="page-header">
+<div class="d-flex justify-content-between align-items-start gap-3 mb-4">
     <div>
-        <div class="page-header__eyebrow">Facility {{ facility.code }}</div>
-        <h1>{{ facility.name }}</h1>
+        <p class="text-uppercase small fw-semibold text-primary mb-1">{{ facility.code }}</p>
+        <h1 class="h2 mb-1">{{ facility.name }}</h1>
         <p class="text-body-secondary mb-0">{{ facility.get_facility_type_display }}</p>
     </div>
         <div class="d-flex gap-2">
@@ -19,8 +19,7 @@
             </form>
     {% endif %}
         </div>
-</header>
-
+</div>
 
 <div class="row g-4">
     <div class="col-lg-6">
@@ -28,7 +27,7 @@
             <h2 class="h5">Facility information</h2>
             <dl class="row mb-0">
                 <dt class="col-sm-4">Parent</dt><dd class="col-sm-8">{% if visible_parent %}<a href="{{ visible_parent.get_absolute_url }}">{{ visible_parent.name }}</a>{% else %}None visible{% endif %}</dd>
-                <dt class="col-sm-4">Status</dt><dd class="col-sm-8"><span class="badge {% if facility.is_active %}text-bg-success{% else %}text-bg-secondary{% endif %}">Record: {% if facility.is_active %}Active{% else %}Inactive{% endif %}</span></dd>
+                <dt class="col-sm-4">Status</dt><dd class="col-sm-8">{% if facility.is_active %}Active{% else %}Inactive{% endif %}</dd>
                 {% if show_internal %}<dt class="col-sm-4">Location notes</dt><dd class="col-sm-8">{{ facility.location_notes|default:"Not provided" }}</dd>{% endif %}
             </dl>
             {% if facility.description %}<p class="mt-3 mb-0">{{ facility.description }}</p>{% endif %}
@@ -37,7 +36,7 @@
     <div class="col-lg-6">
         <section class="card h-100"><div class="card-body">
             <h2 class="h5">Child locations</h2>
-            {% for child in children %}<div><a href="{{ child.get_absolute_url }}">{{ child.code }} · {{ child.name }}</a></div>{% empty %}<div class="empty-state">No visible child locations.</div>{% endfor %}
+            {% for child in children %}<div><a href="{{ child.get_absolute_url }}">{{ child.code }} · {{ child.name }}</a></div>{% empty %}<p class="text-body-secondary mb-0">No visible child locations.</p>{% endfor %}
         </div></section>
     </div>
 </div>

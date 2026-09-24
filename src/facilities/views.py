@@ -4,7 +4,6 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import ValidationError
 from django.db.models import Q
-from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
 from django.views import View
@@ -204,47 +203,7 @@ class AssetDetailView(LoginRequiredMixin, DetailView):
         context["qr_target"] = self.request.build_absolute_uri(
             self.object.get_absolute_url()
         )
-        context["qr_image_url"] = reverse_lazy(
-            "facilities:asset-qr", kwargs={"asset_code": self.object.asset_code}
-        )
-        context["recurring_fault"] = None
-        if self.request.user.software_role in {
-            self.request.user.SoftwareRole.FACILITY_COORDINATOR,
-            self.request.user.SoftwareRole.ADMINISTRATOR,
-        }:
-            from maintenance.insights import recurring_fault_summary
-            from maintenance.permissions import work_order_history_visible_to
-
-            context["recurring_fault"] = recurring_fault_summary(
-                self.object,
-                work_order_history_visible_to(self.request.user),
-            )
         return context
-
-
-class AssetQRCodeView(LoginRequiredMixin, View):
-    """Generate an authorization-protected SVG QR for the stable Asset URL."""
-
-    def get(self, request, asset_code):
-        import qrcode
-        from qrcode.image.svg import SvgPathFillImage
-
-        asset = get_object_or_404(
-            assets_visible_to(request.user),
-            asset_code=asset_code,
-        )
-        target = request.build_absolute_uri(asset.get_absolute_url())
-        image = qrcode.make(target, image_factory=SvgPathFillImage)
-        response = HttpResponse(
-            image.to_string(encoding="unicode"),
-            content_type="image/svg+xml; charset=utf-8",
-        )
-        disposition = "attachment" if request.GET.get("download") == "1" else "inline"
-        response["Content-Disposition"] = (
-            f'{disposition}; filename="campuscare-{asset.asset_code}-qr.svg"'
-        )
-        response["X-Content-Type-Options"] = "nosniff"
-        return response
 
 
 class AssetCreateView(

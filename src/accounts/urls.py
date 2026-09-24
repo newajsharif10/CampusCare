@@ -8,11 +8,7 @@ from . import views
 app_name = "accounts"
 
 urlpatterns = [
-    path("register/", views.RequesterRegistrationView.as_view(), name="register"),
     path("profile/", views.ProfileView.as_view(), name="profile"),
-    path("users/", views.UserListView.as_view(), name="user-list"),
-    path("users/new/", views.UserCreateView.as_view(), name="user-create"),
-    path("users/<int:pk>/edit/", views.UserUpdateView.as_view(), name="user-update"),
     path(
         "responsibilities/",
         views.ResponsibilityAssignmentListView.as_view(),

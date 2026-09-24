@@ -3,17 +3,15 @@
 {% block title %}Responsibility assignments · CampusCare{% endblock %}
 
 {% block content %}
-<header class="page-header">
+<div class="d-flex justify-content-between align-items-center mb-4">
     <div>
-        <div class="page-header__eyebrow">Administrator / Facility Manager</div>
-        <h1>Responsibility assignments</h1>
-        <p>Grant a role-matched operational capacity within a named authorization scope.</p>
+        <p class="text-uppercase small fw-semibold text-primary mb-1">Administrator / Facility Manager</p>
+        <h1 class="h2 mb-0">Responsibility assignments</h1>
     </div>
     <a class="btn btn-primary" href="{% url 'accounts:responsibility-create' %}">New assignment</a>
-</header>
+</div>
 
-
-<div class="card shadow-sm table-responsive">
+<div class="table-responsive">
     <table class="table align-middle bg-white border">
         <thead>
             <tr>
@@ -55,7 +53,7 @@
                     </td>
                 </tr>
             {% empty %}
-                <tr><td class="empty-state" colspan="6">No responsibility assignments exist. Create one to authorize an operational user within a defined scope.</td></tr>
+                <tr><td class="text-center text-body-secondary py-4" colspan="6">No responsibility assignments exist.</td></tr>
             {% endfor %}
         </tbody>
     </table>

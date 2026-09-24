@@ -3,22 +3,21 @@
 {% block title %}Assets · CampusCare{% endblock %}
 
 {% block content %}
-<header class="page-header">
-    <div><div class="page-header__eyebrow">Asset registry</div><h1>Assets</h1><p>Find maintainable equipment within your authorized Facilities.</p></div>
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div><p class="text-uppercase small fw-semibold text-primary mb-1">v0.3 Asset registry</p><h1 class="h2 mb-0">Assets</h1></div>
     {% if can_manage %}<a class="btn btn-primary" href="{% url 'facilities:asset-create' %}">Register asset</a>{% endif %}
-</header>
+</div>
 
-
-<form class="card card-body filter-panel row g-2 mb-4" method="get">
-    <div class="col-lg-4"><label class="form-label" for="asset-search">Search</label><input class="form-control" id="asset-search" name="q" value="{{ request.GET.q }}" placeholder="Code, name, or serial number"></div>
-    <div class="col-lg-2"><label class="form-label" for="asset-category">Category</label><select class="form-select" id="asset-category" name="category"><option value="">All categories</option>{% for category in categories %}<option value="{{ category.pk }}" {% if request.GET.category == category.pk|stringformat:'s' %}selected{% endif %}>{{ category.name }}</option>{% endfor %}</select></div>
-    <div class="col-lg-2"><label class="form-label" for="asset-facility">Facility</label><select class="form-select" id="asset-facility" name="facility"><option value="">All facilities</option>{% for facility in facility_options %}<option value="{{ facility.code }}" {% if request.GET.facility == facility.code %}selected{% endif %}>{{ facility.name }}</option>{% endfor %}</select></div>
-    <div class="col-lg-2"><label class="form-label" for="asset-status">Status</label><select class="form-select" id="asset-status" name="status"><option value="">All statuses</option>{% for value, label in asset_statuses %}<option value="{{ value }}" {% if request.GET.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+<form class="row g-2 mb-4" method="get">
+    <div class="col-lg-4"><input class="form-control" name="q" value="{{ request.GET.q }}" placeholder="Code, name, or serial number" aria-label="Asset search"></div>
+    <div class="col-lg-2"><select class="form-select" name="category" aria-label="Category"><option value="">All categories</option>{% for category in categories %}<option value="{{ category.pk }}" {% if request.GET.category == category.pk|stringformat:'s' %}selected{% endif %}>{{ category.name }}</option>{% endfor %}</select></div>
+    <div class="col-lg-2"><select class="form-select" name="facility" aria-label="Facility"><option value="">All facilities</option>{% for facility in facility_options %}<option value="{{ facility.code }}" {% if request.GET.facility == facility.code %}selected{% endif %}>{{ facility.name }}</option>{% endfor %}</select></div>
+    <div class="col-lg-2"><select class="form-select" name="status" aria-label="Status"><option value="">All statuses</option>{% for value, label in asset_statuses %}<option value="{{ value }}" {% if request.GET.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     <div class="col-lg-2"><button class="btn btn-outline-primary w-100" type="submit">Filter</button></div>
 </form>
 
 <div class="table-responsive"><table class="table align-middle bg-white border">
     <thead><tr><th>Asset code</th><th>Name</th><th>Category</th><th>Facility</th><th>Status</th><th>Record</th></tr></thead>
-    <tbody>{% for asset in assets %}<tr><td><a href="{{ asset.get_absolute_url }}">{{ asset.asset_code }}</a></td><td>{{ asset.name }}</td><td>{{ asset.category.name }}</td><td>{{ asset.facility.name }}</td><td><span class="badge text-bg-secondary">{{ asset.get_status_display }}</span></td><td>{% if asset.is_active %}Active{% else %}Inactive{% endif %}</td></tr>{% empty %}<tr><td class="empty-state" colspan="6">No Assets match these filters.</td></tr>{% endfor %}</tbody>
+    <tbody>{% for asset in assets %}<tr><td><a href="{{ asset.get_absolute_url }}">{{ asset.asset_code }}</a></td><td>{{ asset.name }}</td><td>{{ asset.category.name }}</td><td>{{ asset.facility.name }}</td><td>{{ asset.get_status_display }}</td><td>{% if asset.is_active %}Active{% else %}Inactive{% endif %}</td></tr>{% empty %}<tr><td class="text-center text-body-secondary py-4" colspan="6">No visible assets found.</td></tr>{% endfor %}</tbody>
 </table></div>
 {% endblock %}

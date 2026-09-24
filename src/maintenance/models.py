@@ -292,13 +292,6 @@ class MaintenanceRequest(models.Model):
         self.rejection_reason = ""
         self._allow_status_transition = True
         self.save()
-        Notification.objects.create(
-            recipient=self.requester,
-            event_type=Notification.EventType.REQUEST_APPROVED,
-            title="Maintenance request approved",
-            message="Your request was approved and is eligible for Work Order creation.",
-            target_path=self.get_absolute_url(),
-        )
 
     def reject(self, actor, reason):
         self._validate_reviewer(actor)
@@ -313,13 +306,6 @@ class MaintenanceRequest(models.Model):
         self.rejection_reason = reason
         self._allow_status_transition = True
         self.save()
-        Notification.objects.create(
-            recipient=self.requester,
-            event_type=Notification.EventType.REQUEST_REJECTED,
-            title="Maintenance request rejected",
-            message="Your request was reviewed and rejected with a recorded reason.",
-            target_path=self.get_absolute_url(),
-        )
 
 
 class WorkOrder(models.Model):
@@ -549,20 +535,6 @@ class WorkOrder(models.Model):
             self.Status.REOPENED,
         } and self.due_at < timezone.now()
 
-    @property
-    def escalation_level(self):
-        from .insights import escalation_level
-
-        return escalation_level(self)
-
-    @property
-    def escalation_label(self):
-        return {
-            0: "",
-            1: "Escalation Level 1",
-            2: "Escalation Level 2",
-        }[self.escalation_level]
-
     def clean(self):
         super().clean()
         errors = {}
@@ -764,30 +736,12 @@ class WorkOrder(models.Model):
                 "The selected user is not an eligible Technician for this Facility."
             )
 
-        with transaction.atomic():
-            previous_status = self.status
-            self.assigned_technician = technician
-            self.assigned_by = actor
-            self.assigned_at = timezone.now()
-            self.status = self.Status.ASSIGNED
-            self._allow_assignment_transition = True
-            self.save()
-            WorkOrderEvent.objects.create(
-                work_order=self,
-                event_type=WorkOrderEvent.EventType.ASSIGNED,
-                from_status=previous_status,
-                to_status=self.status,
-                actor=actor,
-                note=f"Assigned to {technician.username}.",
-                occurred_at=self.assigned_at,
-            )
-            Notification.objects.create(
-                recipient=technician,
-                event_type=Notification.EventType.WORK_ASSIGNED,
-                title="New Work Order assigned",
-                message=f"WO-{self.reference} has been assigned to you.",
-                target_path=self.get_absolute_url(),
-            )
+        self.assigned_technician = technician
+        self.assigned_by = actor
+        self.assigned_at = timezone.now()
+        self.status = self.Status.ASSIGNED
+        self._allow_assignment_transition = True
+        self.save()
 
     @staticmethod
     def _validate_technician_actor(actor, work_order):
@@ -805,7 +759,6 @@ class WorkOrder(models.Model):
             raise ValidationError("Only an Assigned Work Order can be started.")
 
         with transaction.atomic():
-            previous_status = self.status
             asset_id = self.maintenance_request.asset_id
             if asset_id:
                 asset = Asset.objects.select_for_update().get(pk=asset_id)
@@ -820,15 +773,6 @@ class WorkOrder(models.Model):
             self.started_at = timezone.now()
             self._allow_workflow_transition = True
             self.save()
-            WorkOrderEvent.objects.create(
-                work_order=self,
-                event_type=WorkOrderEvent.EventType.STARTED,
-                from_status=previous_status,
-                to_status=self.status,
-                actor=actor,
-                note="Assigned work acknowledged and started.",
-                occurred_at=self.started_at,
-            )
 
     def update_work_details(self, actor, *, diagnosis, repair_action, materials_used_note=""):
         self._validate_technician_actor(actor, self)
@@ -855,58 +799,27 @@ class WorkOrder(models.Model):
         reason = (reason or "").strip()
         if not reason:
             raise ValidationError("A meaningful On Hold reason is required.")
-        with transaction.atomic():
-            previous_status = self.status
-            self.status = self.Status.ON_HOLD
-            self.hold_reason = reason
-            self.held_at = timezone.now()
-            self._allow_workflow_transition = True
-            self.save()
-            WorkOrderEvent.objects.create(
-                work_order=self,
-                event_type=WorkOrderEvent.EventType.HELD,
-                from_status=previous_status,
-                to_status=self.status,
-                actor=actor,
-                note=reason,
-                occurred_at=self.held_at,
-            )
+        self.status = self.Status.ON_HOLD
+        self.hold_reason = reason
+        self.held_at = timezone.now()
+        self._allow_workflow_transition = True
+        self.save()
 
     def resume_work(self, actor):
         self._validate_technician_actor(actor, self)
         if self.status != self.Status.ON_HOLD:
             raise ValidationError("Only On Hold work can be resumed.")
-        with transaction.atomic():
-            previous_status = self.status
-            self.status = self.Status.IN_PROGRESS
-            self._allow_workflow_transition = True
-            self.save()
-            WorkOrderEvent.objects.create(
-                work_order=self,
-                event_type=WorkOrderEvent.EventType.RESUMED,
-                from_status=previous_status,
-                to_status=self.status,
-                actor=actor,
-                note="Work resumed after On Hold.",
-            )
+        self.status = self.Status.IN_PROGRESS
+        self._allow_workflow_transition = True
+        self.save()
 
     def resume_reopened_work(self, actor):
         self._validate_technician_actor(actor, self)
         if self.status != self.Status.REOPENED:
             raise ValidationError("Only Reopened work can return to In Progress.")
-        with transaction.atomic():
-            previous_status = self.status
-            self.status = self.Status.IN_PROGRESS
-            self._allow_workflow_transition = True
-            self.save()
-            WorkOrderEvent.objects.create(
-                work_order=self,
-                event_type=WorkOrderEvent.EventType.RESUMED,
-                from_status=previous_status,
-                to_status=self.status,
-                actor=actor,
-                note="Reopened work returned to active maintenance.",
-            )
+        self.status = self.Status.IN_PROGRESS
+        self._allow_workflow_transition = True
+        self.save()
 
     def submit_resolution(self, actor, summary, *, evidence_file, caption=""):
         """Create one immutable numbered attempt and transition atomically."""
@@ -970,24 +883,6 @@ class WorkOrder(models.Model):
             locked.resolution_submitted_at = submitted_at
             locked._allow_workflow_transition = True
             locked.save()
-            WorkOrderEvent.objects.create(
-                work_order=locked,
-                event_type=WorkOrderEvent.EventType.RESOLUTION_SUBMITTED,
-                from_status=self.Status.IN_PROGRESS,
-                to_status=locked.status,
-                actor=actor,
-                note=f"Resolution Attempt #{attempt.attempt_number} submitted.",
-                occurred_at=submitted_at,
-            )
-            Notification.objects.create(
-                recipient=locked.maintenance_request.requester,
-                event_type=Notification.EventType.RESOLUTION_SUBMITTED,
-                title="Repair ready for verification",
-                message=f"WO-{locked.reference} has resolution evidence ready for review.",
-                target_path=reverse(
-                    "maintenance:work-order-verify", args=[locked.reference]
-                ),
-            )
 
         self.refresh_from_db()
         return attempt
@@ -1082,116 +977,9 @@ class WorkOrder(models.Model):
 
             locked._allow_workflow_transition = True
             locked.save()
-            event_type = (
-                WorkOrderEvent.EventType.CLOSED
-                if outcome == WorkOrderVerification.Outcome.FIXED
-                else WorkOrderEvent.EventType.REOPENED
-            )
-            WorkOrderEvent.objects.create(
-                work_order=locked,
-                event_type=event_type,
-                from_status=self.Status.VERIFICATION_PENDING,
-                to_status=locked.status,
-                actor=actor,
-                note=(
-                    "Requester verified the repair as Fixed."
-                    if outcome == WorkOrderVerification.Outcome.FIXED
-                    else comment
-                ),
-                occurred_at=verification.verified_at,
-            )
-            if locked.assigned_technician_id:
-                Notification.objects.create(
-                    recipient=locked.assigned_technician,
-                    event_type=(
-                        Notification.EventType.WORK_CLOSED
-                        if outcome == WorkOrderVerification.Outcome.FIXED
-                        else Notification.EventType.WORK_REOPENED
-                    ),
-                    title=(
-                        "Work Order verified and closed"
-                        if outcome == WorkOrderVerification.Outcome.FIXED
-                        else "Work Order reopened"
-                    ),
-                    message=(
-                        f"WO-{locked.reference} was verified Fixed."
-                        if outcome == WorkOrderVerification.Outcome.FIXED
-                        else f"WO-{locked.reference} was marked Not Fixed and requires more work."
-                    ),
-                    target_path=locked.get_absolute_url(),
-                )
 
         self.refresh_from_db()
         return verification
-
-
-class WorkOrderEvent(models.Model):
-    """Append-only actor/status history supplementing immutable repair records."""
-
-    class EventType(models.TextChoices):
-        CREATED = "created", "Created"
-        ASSIGNED = "assigned", "Assigned"
-        STARTED = "started", "Started"
-        HELD = "held", "Placed On Hold"
-        RESUMED = "resumed", "Resumed"
-        RESOLUTION_SUBMITTED = "resolution_submitted", "Resolution Submitted"
-        CLOSED = "closed", "Closed"
-        REOPENED = "reopened", "Reopened"
-
-    work_order = models.ForeignKey(
-        WorkOrder,
-        on_delete=models.PROTECT,
-        related_name="events",
-    )
-    event_type = models.CharField(max_length=24, choices=EventType.choices)
-    from_status = models.CharField(
-        max_length=20,
-        choices=WorkOrder.Status.choices,
-        blank=True,
-    )
-    to_status = models.CharField(max_length=20, choices=WorkOrder.Status.choices)
-    actor = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="work_order_events_recorded",
-        editable=False,
-    )
-    note = models.TextField(blank=True, editable=False)
-    occurred_at = models.DateTimeField(default=timezone.now, editable=False)
-
-    class Meta:
-        ordering = ("occurred_at", "pk")
-        indexes = [models.Index(fields=("work_order", "occurred_at"))]
-        constraints = [
-            models.CheckConstraint(
-                condition=Q(
-                    event_type__in=(
-                        "created",
-                        "assigned",
-                        "started",
-                        "held",
-                        "resumed",
-                        "resolution_submitted",
-                        "closed",
-                        "reopened",
-                    )
-                ),
-                name="maintenance_work_order_event_valid_type",
-            )
-        ]
-
-    def __str__(self):
-        return f"{self.get_event_type_display()} — WO-{self.work_order.reference}"
-
-    def save(self, *args, **kwargs):
-        if self.pk:
-            raise ValidationError("Work Order events are immutable.")
-        self.note = self.note.strip()
-        self.full_clean()
-        return super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        raise ValidationError("Work Order events are retained for accountability.")
 
 
 class WorkOrderResolutionAttempt(models.Model):
@@ -1744,72 +1532,3 @@ class MaintenanceRequestAttachment(models.Model):
     def save(self, *args, **kwargs):
         self.full_clean()
         return super().save(*args, **kwargs)
-
-
-class Notification(models.Model):
-    """Minimal in-app notification with a server-owned safe relative target."""
-
-    class EventType(models.TextChoices):
-        REQUEST_APPROVED = "request_approved", "Request Approved"
-        REQUEST_REJECTED = "request_rejected", "Request Rejected"
-        WORK_ASSIGNED = "work_assigned", "Work Assigned"
-        RESOLUTION_SUBMITTED = "resolution_submitted", "Resolution Submitted"
-        WORK_CLOSED = "work_closed", "Work Closed"
-        WORK_REOPENED = "work_reopened", "Work Reopened"
-
-    recipient = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="campuscare_notifications",
-        editable=False,
-    )
-    event_type = models.CharField(max_length=24, choices=EventType.choices)
-    title = models.CharField(max_length=160, editable=False)
-    message = models.CharField(max_length=320, editable=False)
-    target_path = models.CharField(max_length=255, editable=False)
-    created_at = models.DateTimeField(auto_now_add=True, editable=False)
-    read_at = models.DateTimeField(blank=True, null=True, editable=False)
-
-    class Meta:
-        ordering = ("-created_at", "-pk")
-        indexes = [models.Index(fields=("recipient", "read_at", "created_at"))]
-
-    def __str__(self):
-        return f"{self.title} → {self.recipient}"
-
-    @property
-    def is_read(self):
-        return self.read_at is not None
-
-    def clean(self):
-        super().clean()
-        self.title = self.title.strip()
-        self.message = self.message.strip()
-        self.target_path = self.target_path.strip()
-        errors = {}
-        if not self.title:
-            errors["title"] = "A notification title is required."
-        if not self.message:
-            errors["message"] = "A notification message is required."
-        if not self.target_path.startswith("/") or self.target_path.startswith("//"):
-            errors["target_path"] = "Notification targets must be safe local paths."
-        if self.read_at and self.created_at and self.read_at < self.created_at:
-            errors["read_at"] = "A notification cannot be read before it was created."
-        if errors:
-            raise ValidationError(errors)
-
-    def save(self, *args, **kwargs):
-        allow_read_transition = getattr(self, "_allow_read_transition", False)
-        if self.pk and not allow_read_transition:
-            raise ValidationError("Notification content and ownership are immutable.")
-        try:
-            self.full_clean()
-            return super().save(*args, **kwargs)
-        finally:
-            self._allow_read_transition = False
-
-    def mark_read(self, at=None):
-        if self.read_at is None:
-            self.read_at = at or timezone.now()
-            self._allow_read_transition = True
-            self.save(update_fields=("read_at",))

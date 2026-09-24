@@ -3,9 +3,9 @@
 {% block title %}Work Order Report | CampusCare{% endblock %}
 
 {% block content %}
-<header class="page-header"><div><p class="page-header__eyebrow">Management visibility</p><h1>Work Order Operational Report</h1><p>Filtered totals and rows are calculated only from Work Orders currently authorized to you.</p></div></header>
+<div class="mb-4"><h1 class="h2 mb-1">Work Order Operational Report</h1><p class="text-body-secondary mb-0">Summary and rows are calculated only from Work Orders currently authorized to you.</p></div>
 
-<form method="get" class="card card-body filter-panel mb-4">
+<form method="get" class="card card-body mb-4">
     {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
     <div class="row g-3 align-items-end">
         {% for field in form %}
@@ -26,7 +26,7 @@
 </div>
 
 <div class="card shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th scope="col">Reference</th><th scope="col">Issue</th><th scope="col">Facility / Asset</th><th scope="col">Category</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Technician</th><th scope="col">Due</th></tr></thead><tbody>
-    {% for item in work_orders %}<tr><td><a href="{{ item.get_absolute_url }}">WO-{{ item.reference }}</a></td><td>{{ item.maintenance_request.title }}</td><td>{{ item.maintenance_request.facility.name }}<br><small class="text-body-secondary">{{ item.maintenance_request.asset|default:"Facility-only" }}</small></td><td>{{ item.maintenance_request.category.name }}</td><td>{{ item.get_priority_display }}</td><td>{{ item.get_status_display }}{% if item.is_overdue %} · Overdue{% endif %}{% if item.escalation_level %}<br><small>{{ item.escalation_label }}</small>{% endif %}</td><td>{{ item.assigned_technician.username|default:"Unassigned" }}</td><td>{{ item.due_at|date:"Y-m-d H:i" }}</td></tr>
+    {% for item in work_orders %}<tr><td><a href="{{ item.get_absolute_url }}">WO-{{ item.reference }}</a></td><td>{{ item.maintenance_request.title }}</td><td>{{ item.maintenance_request.facility.name }}<br><small class="text-body-secondary">{{ item.maintenance_request.asset|default:"Facility-only" }}</small></td><td>{{ item.maintenance_request.category.name }}</td><td>{{ item.get_priority_display }}</td><td>{{ item.get_status_display }}{% if item.is_overdue %} · Overdue{% endif %}</td><td>{{ item.assigned_technician.username|default:"Unassigned" }}</td><td>{{ item.due_at|date:"Y-m-d H:i" }}</td></tr>
     {% empty %}<tr><td colspan="8" class="text-center text-body-secondary py-4">No authorized Work Orders match the report filters.</td></tr>{% endfor %}
 </tbody></table></div></div>
 

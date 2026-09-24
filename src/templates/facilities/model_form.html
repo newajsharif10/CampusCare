@@ -5,8 +5,8 @@
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-lg-8">
-        <header class="page-header"><div><div class="page-header__eyebrow">Facility and Asset registry</div><h1>{{ page_title }}</h1><p>Provide accurate operational master data. Historical records remain preserved when records are later deactivated.</p></div></header>
-        <form method="post" novalidate class="card card-body shadow-sm">
+        <h1 class="h2 mb-3">{{ page_title }}</h1>
+        <form method="post" novalidate>
             {% csrf_token %}
             {% if form.non_field_errors %}
                 <div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>

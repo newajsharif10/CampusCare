@@ -3,19 +3,17 @@
 {% block title %}Maintenance Requests | CampusCare{% endblock %}
 
 {% block content %}
-<header class="page-header">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
     <div>
-        <div class="page-header__eyebrow">Issue tracking</div>
-        <h1>Maintenance Requests</h1>
+        <h1 class="h2 mb-1">Maintenance Requests</h1>
         <p class="text-body-secondary mb-0">Reported issues awaiting or completing coordinator review.</p>
     </div>
     {% if can_submit %}
         <a class="btn btn-primary" href="{% url 'maintenance:request-create' %}">Report an issue</a>
     {% endif %}
-</header>
+</div>
 
-
-<form method="get" class="card card-body filter-panel mb-4">
+<form method="get" class="card card-body mb-4">
     <div class="row g-3 align-items-end">
         <div class="col-lg-4">
             <label class="form-label" for="id_q">Search</label>
@@ -83,7 +81,7 @@
                         <td>{{ item.submitted_at|date:"Y-m-d H:i" }}</td>
                     </tr>
                 {% empty %}
-                    <tr><td colspan="6" class="empty-state">No authorized requests match these filters. Clear the filters or report a new issue if available.</td></tr>
+                    <tr><td colspan="6" class="text-center text-body-secondary py-4">No authorized requests match these filters.</td></tr>
                 {% endfor %}
             </tbody>
         </table>

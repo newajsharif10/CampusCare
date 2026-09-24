@@ -3,11 +3,11 @@
 {% block title %}Search | CampusCare{% endblock %}
 
 {% block content %}
-<header class="page-header"><div><p class="page-header__eyebrow">Authorized discovery</p><h1>Search CampusCare</h1><p>Find maintenance records and registry identities currently visible to your role and responsibility scope.</p></div></header>
+<div class="mb-4"><h1 class="h2 mb-1">Authorized Search</h1><p class="text-body-secondary mb-0">Search only records currently visible to your role and responsibility scope.</p></div>
 
-<form method="get" class="card card-body filter-panel mb-4" role="search">
+<form method="get" class="card card-body mb-4">
     <div class="row g-3 align-items-end">
-        <div class="col-md-9"><label class="form-label" for="id_search_q">Search term</label><input class="form-control" id="id_search_q" name="q" value="{{ query }}" placeholder="Reference, title, Facility, Asset, category, or plan" autocomplete="off"></div>
+        <div class="col-md-9"><label class="form-label" for="id_search_q">Search term</label><input class="form-control" id="id_search_q" name="q" value="{{ query }}" placeholder="Reference, title, Facility, Asset, category, or plan"></div>
         <div class="col-md-3 d-flex gap-2"><button class="btn btn-primary" type="submit">Search</button><a class="btn btn-outline-secondary" href="{% url 'search' %}">Clear</a></div>
     </div>
 </form>

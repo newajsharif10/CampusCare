@@ -1,3 +1,0 @@
-{% extends "base.html" %}
-{% block title %}Page not found | CampusCare{% endblock %}
-{% block content %}<section class="error-page"><div class="error-code">404</div><h1>Page not found.</h1><p>The page may have moved or may not be available to your account.</p><a class="btn btn-primary" href="{% if user.is_authenticated %}{% url 'dashboard' %}{% else %}{% url 'home' %}{% endif %}">Return to {% if user.is_authenticated %}dashboard{% else %}CampusCare{% endif %}</a></section>{% endblock %}
