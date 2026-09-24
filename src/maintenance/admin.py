@@ -6,9 +6,11 @@ from .models import (
     MaintenanceCategory,
     MaintenanceRequest,
     MaintenanceRequestAttachment,
+    Notification,
     PreventiveMaintenanceCompletion,
     PreventiveMaintenancePlan,
     WorkOrder,
+    WorkOrderEvent,
     WorkOrderMaintenanceNote,
     WorkOrderResolutionAttempt,
     WorkOrderResolutionEvidence,
@@ -101,6 +103,20 @@ class WorkOrderAdmin(RetainedRecordAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         return tuple(field.name for field in self.model._meta.fields)
+
+
+@admin.register(WorkOrderEvent)
+class WorkOrderEventAdmin(RetainedRecordAdmin):
+    list_display = ("work_order", "event_type", "actor", "to_status", "occurred_at")
+    list_filter = ("event_type", "to_status")
+    search_fields = ("work_order__reference", "actor__username", "note")
+    list_select_related = ("work_order", "actor")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(WorkOrderMaintenanceNote)
@@ -216,3 +232,17 @@ class PreventiveMaintenanceCompletionAdmin(RetainedRecordAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         return tuple(field.name for field in self.model._meta.fields)
+
+
+@admin.register(Notification)
+class NotificationAdmin(RetainedRecordAdmin):
+    list_display = ("recipient", "event_type", "title", "created_at", "read_at")
+    list_filter = ("event_type", "read_at")
+    search_fields = ("recipient__username", "title", "message")
+    list_select_related = ("recipient",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

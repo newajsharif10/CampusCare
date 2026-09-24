@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}{% if object %}Edit account{% else %}Create account{% endif %} | CampusCare{% endblock %}
+{% block content %}<div class="row justify-content-center"><div class="col-lg-8">
+<header class="page-header"><div><div class="page-header__eyebrow">Account identity</div><h1>{% if object %}Edit CampusCare account{% else %}Create CampusCare account{% endif %}</h1><p>Manage authenticated identity and the authoritative software role.</p></div></header>
+<div class="card card-body shadow-sm"><form method="post" novalidate>{% csrf_token %}{{ form.as_p }}<div class="d-flex gap-2"><button class="btn btn-primary" type="submit">Save account</button><a class="btn btn-outline-secondary" href="{% url 'accounts:user-list' %}">Cancel</a></div></form></div>
+</div></div>{% endblock %}

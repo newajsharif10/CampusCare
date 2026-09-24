@@ -3,10 +3,10 @@
 {% block title %}Maintenance Categories | CampusCare{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <div><h1 class="h2 mb-1">Maintenance Categories</h1><p class="text-body-secondary mb-0">Issue classifications used during request submission.</p></div>
+<header class="page-header">
+    <div><div class="page-header__eyebrow">Issue configuration</div><h1>Maintenance Categories</h1><p>Maintain clear classifications used during request submission and preventive planning.</p></div>
     <a class="btn btn-primary" href="{% url 'maintenance:category-create' %}">Create category</a>
-</div>
+</header>
 <div class="card shadow-sm">
     <div class="table-responsive">
         <table class="table align-middle mb-0">
@@ -15,13 +15,13 @@
                 {% for category in categories %}
                     <tr>
                         <td>{{ category.code }}</td><td>{{ category.name }}</td><td>{{ category.description|default:"-" }}</td>
-                        <td>{% if category.is_active %}Active{% else %}Inactive{% endif %}</td>
+                        <td><span class="badge {% if category.is_active %}text-bg-success{% else %}text-bg-secondary{% endif %}">Record: {% if category.is_active %}Active{% else %}Inactive{% endif %}</span></td>
                         <td class="text-end">
                             <a class="btn btn-sm btn-outline-primary" href="{% url 'maintenance:category-update' category.pk %}">Edit</a>
                             <form class="d-inline" method="post" action="{% url 'maintenance:category-toggle-active' category.pk %}">{% csrf_token %}<button class="btn btn-sm btn-outline-secondary" type="submit">{% if category.is_active %}Deactivate{% else %}Activate{% endif %}</button></form>
                         </td>
                     </tr>
-                {% empty %}<tr><td colspan="5" class="text-center text-body-secondary py-4">No maintenance categories configured.</td></tr>{% endfor %}
+                {% empty %}<tr><td colspan="5" class="empty-state">No maintenance categories are configured.</td></tr>{% endfor %}
             </tbody>
         </table>
     </div>

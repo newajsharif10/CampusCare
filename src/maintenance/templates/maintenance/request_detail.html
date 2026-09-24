@@ -12,9 +12,10 @@
     <a class="btn btn-outline-secondary" href="{% url 'maintenance:request-list' %}">Back to requests</a>
 </div>
 
+
 <div class="row g-4">
     <div class="col-lg-8">
-        <section class="card shadow-sm mb-4">
+        <section class="record-section">
             <div class="card-body">
                 <h2 class="h5">Issue report</h2>
                 <dl class="row mb-0">
@@ -28,7 +29,7 @@
             </div>
         </section>
 
-        <section class="card shadow-sm mb-4">
+        <section class="record-section">
             <div class="card-body">
                 <h2 class="h5">Issue evidence</h2>
                 <ul class="mb-0">
@@ -53,7 +54,7 @@
         {% endif %}
 
         {% if maintenance_request.status == "approved" %}
-            <section class="card card-body shadow-sm mt-4">
+            <section class="record-section">
                 <h2 class="h5">Authorized work</h2>
                 {% if work_order %}
                     <p>WO-{{ work_order.reference }} is <strong>{{ work_order.get_status_display }}</strong>.</p>
@@ -73,7 +74,7 @@
     </div>
 
     <div class="col-lg-4">
-        <section class="card shadow-sm mb-4">
+        <section class="record-aside mb-4">
             <div class="card-body">
                 <h2 class="h5">Status timeline</h2>
                 <ol class="mb-0">
@@ -89,14 +90,14 @@
         </section>
 
         {% if can_review and maintenance_request.status == "submitted" %}
-            <form method="post" action="{% url 'maintenance:request-start-review' maintenance_request.reference %}" class="card card-body shadow-sm">
+            <form method="post" action="{% url 'maintenance:request-start-review' maintenance_request.reference %}" class="record-aside">
                 {% csrf_token %}
                 <h2 class="h5">Coordinator review</h2>
                 <p>Begin accountable review of this in-scope request.</p>
                 <button class="btn btn-primary" type="submit">Start review</button>
             </form>
         {% elif can_review and maintenance_request.status == "under_review" %}
-            <section class="card card-body shadow-sm">
+            <section class="record-aside">
                 <h2 class="h5">Coordinator decision</h2>
                 <form method="post" action="{% url 'maintenance:request-approve' maintenance_request.reference %}" class="mb-4">
                     {% csrf_token %}
