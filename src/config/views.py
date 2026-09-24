@@ -1,14 +1,10 @@
-"""Public, protected, Help Center, and production-oriented error views."""
+"""Small demonstration views for the v0.1 template and auth foundation."""
 
 from django.contrib.auth.decorators import login_required
-from django.shortcuts import redirect, render
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views.generic import TemplateView
+from django.shortcuts import render
 
 
 def home(request):
-    if request.user.is_authenticated:
-        return redirect("dashboard")
     return render(request, "home.html")
 
 
@@ -19,15 +15,3 @@ def protected_foundation(request):
 
 def permission_denied(request, exception):
     return render(request, "403.html", status=403)
-
-
-def page_not_found(request, exception):
-    return render(request, "404.html", status=404)
-
-
-def server_error(request):
-    return render(request, "500.html", status=500)
-
-
-class HelpCenterView(LoginRequiredMixin, TemplateView):
-    template_name = "help.html"

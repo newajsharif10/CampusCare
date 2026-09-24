@@ -3,10 +3,10 @@
 {% block title %}Responsibility profile · CampusCare{% endblock %}
 
 {% block content %}
-<header class="page-header">
+<div class="d-flex justify-content-between align-items-start gap-3 mb-4">
     <div>
-        <div class="page-header__eyebrow">Responsibility-based profile</div>
-        <h1>
+        <p class="text-uppercase small fw-semibold text-primary mb-1">Responsibility-based profile</p>
+        <h1 class="h2 mb-1">
             {% if user.get_full_name %}{{ user.get_full_name }}{% else %}{{ user.username }}{% endif %}
         </h1>
         <p class="text-body-secondary mb-0">{{ user.get_software_role_display }}</p>
@@ -14,8 +14,7 @@
     <span class="badge {% if user.is_active %}text-bg-success{% else %}text-bg-secondary{% endif %}">
         {% if user.is_active %}Active account{% else %}Inactive account{% endif %}
     </span>
-</header>
-
+</div>
 
 <div class="row g-4">
     <div class="col-lg-5">
@@ -36,8 +35,7 @@
     <div class="col-lg-7">
         <section class="card h-100">
             <div class="card-body">
-                <h2 class="h5">Active responsibility assignments</h2>
-                <p class="small text-body-secondary">These assignments determine where you are authorized to perform CampusCare actions.</p>
+                <h2 class="h5">Active responsibilities</h2>
                 {% if assignments %}
                     <div class="list-group list-group-flush">
                         {% for assignment in assignments %}
@@ -47,23 +45,13 @@
                                 <small class="text-body-secondary">
                                     {{ assignment.scope.get_scope_type_display }} · Since {{ assignment.starts_at|date:"M j, Y" }}
                                 </small>
-                                <div class="mt-2">
-                                    <span class="small fw-semibold">Facilities covered:</span>
-                                    {% if assignment.scope.scope_type == "campus" %}
-                                        <span class="small">All authorized campus Facilities</span>
-                                    {% else %}
-                                        {% for binding in assignment.scope.facility_bindings.all %}
-                                            <span class="badge text-bg-primary">{{ binding.facility.name }}</span>
-                                        {% empty %}
-                                            <span class="small text-body-secondary">No direct Facility binding; access follows the named scope type.</span>
-                                        {% endfor %}
-                                    {% endif %}
-                                </div>
                             </div>
                         {% endfor %}
                     </div>
                 {% else %}
-                    <div class="empty-state">No active responsibility assignment applies to this account. Requesters do not require an operational scope; operational roles should contact an Administrator.</div>
+                    <p class="text-body-secondary mb-0">
+                        No active responsibility assignment applies to this account.
+                    </p>
                 {% endif %}
             </div>
         </section>

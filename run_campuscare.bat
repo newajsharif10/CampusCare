@@ -43,7 +43,7 @@ if errorlevel 1 (
 
 echo Starting CampusCare at http://127.0.0.1:8000/
 start "" "http://127.0.0.1:8000/"
-"..\.venv\Scripts\python.exe" manage.py runserver 127.0.0.1:8000 --insecure
+"..\.venv\Scripts\python.exe" manage.py runserver 127.0.0.1:8000
 set CAMPUSCARE_SERVER_EXIT=%ERRORLEVEL%
 
 echo.

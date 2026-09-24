@@ -3,84 +3,77 @@
 {% block title %}Dashboard | CampusCare{% endblock %}
 
 {% block content %}
-<header class="page-header dashboard-header">
-    <div>
-        <h1>Good to see you, {{ user.first_name|default:user.username }}</h1>
-        <p>{{ role_title }}</p>
-    </div>
-    {% if user.software_role == "requester" %}<a class="btn btn-primary" href="{% url 'maintenance:request-create' %}">Report an issue</a>{% endif %}
-</header>
+<div class="mb-4">
+    <h1 class="h2 mb-1">Dashboard</h1>
+    <p class="text-body-secondary mb-0">{{ role_title }} visibility from your currently authorized records.</p>
+</div>
 
-<div class="metric-grid mb-4">
+<div class="row g-3 mb-4">
     {% for card in cards %}
-        {% if card.url %}<a class="card card-body metric-card text-decoration-none" href="{{ card.url }}">{% else %}<div class="card card-body metric-card">{% endif %}
-            <span class="metric-card__label">{{ card.label }}</span>
-            <strong class="metric-card__value" data-dashboard-metric="{{ card.label|slugify }}">{{ card.count }}</strong>
-            {% if card.description %}<small class="metric-card__description">{{ card.description }}</small>{% endif %}
-        {% if card.url %}</a>{% else %}</div>{% endif %}
+        <div class="col-sm-6 col-xl-3">
+            {% if card.url %}<a class="card card-body h-100 shadow-sm text-decoration-none" href="{{ card.url }}">{% else %}<div class="card card-body h-100 shadow-sm">{% endif %}
+                <span class="text-body-secondary">{{ card.label }}</span>
+                <strong class="display-6 text-body" data-dashboard-metric="{{ card.label|slugify }}">{{ card.count }}</strong>
+                {% if card.description %}<small class="text-body-secondary">{{ card.description }}</small>{% endif %}
+            {% if card.url %}</a>{% else %}</div>{% endif %}
+        </div>
     {% empty %}
-        <p class="text-body-secondary mb-0">No dashboard metrics are available for your role.</p>
+        <div class="col-12"><div class="alert alert-info mb-0">No dashboard metrics are available for your authorized role.</div></div>
     {% endfor %}
 </div>
 
 {% if action_work_orders %}
-<section class="dashboard-section" id="needs-verification">
-    <div class="section-heading"><h2>Needs verification</h2><span>{{ action_work_orders|length }} awaiting</span></div>
-    <div class="activity-list">
+<section class="card card-body shadow-sm mb-4" id="needs-verification">
+    <h2 class="h5">Needs verification</h2>
+    <div class="list-group list-group-flush">
         {% for work_order in action_work_orders %}
-            <div class="activity-row">
-                <div><strong>{{ work_order.maintenance_request.title }}</strong><small>{{ work_order.maintenance_request.facility }} · Verification Pending</small></div>
+            <div class="list-group-item px-0 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div><strong>{{ work_order.maintenance_request.title }}</strong><br><small class="text-body-secondary">{{ work_order.maintenance_request.facility }} · Verification Pending</small></div>
                 <a class="btn btn-sm btn-primary" href="{% url 'maintenance:work-order-verify' work_order.reference %}">Review resolution</a>
             </div>
         {% endfor %}
     </div>
 </section>
 {% elif user.software_role == "requester" %}
-<section class="dashboard-section" id="needs-verification">
-    <div class="section-heading"><h2>Needs verification</h2></div>
+<section class="card card-body shadow-sm mb-4" id="needs-verification">
+    <h2 class="h5">Needs verification</h2>
     <p class="text-body-secondary mb-0">No Work Orders require your verification.</p>
 </section>
 {% endif %}
 
-<div class="row g-4 dashboard-overview">
+<div class="row g-4 mb-4">
     {% if show_request_summary %}
     <div class="col-lg-6">
-        <section class="dashboard-section h-100">
-            <div class="section-heading"><h2>Request status</h2><a href="{% url 'maintenance:request-list' %}">View requests</a></div>
-            <div class="status-list">{% for item in request_status_counts %}<div><span>{{ item.label }}</span><strong>{{ item.count }}</strong></div>{% endfor %}</div>
+        <section class="card card-body shadow-sm h-100">
+            <h2 class="h5">Maintenance Request status</h2>
+            <table class="table table-sm mb-0"><thead><tr><th scope="col">Status</th><th scope="col" class="text-end">Authorized count</th></tr></thead><tbody>
+                {% for item in request_status_counts %}<tr><td>{{ item.label }}</td><td class="text-end">{{ item.count }}</td></tr>{% endfor %}
+            </tbody></table>
         </section>
     </div>
     {% endif %}
     <div class="{% if show_request_summary %}col-lg-6{% else %}col-12{% endif %}" id="work-order-summary">
-        <section class="dashboard-section h-100">
-            <div class="section-heading"><h2>Work Order status</h2>{% if user.software_role != "requester" %}<a href="{% url 'maintenance:work-order-list' %}">View work</a>{% endif %}</div>
-            <div class="status-list">{% for item in work_order_status_counts %}<div><span>{{ item.label }}</span><strong>{{ item.count }}</strong></div>{% endfor %}</div>
+        <section class="card card-body shadow-sm h-100">
+            <h2 class="h5">Work Order status</h2>
+            <table class="table table-sm mb-0"><thead><tr><th scope="col">Status</th><th scope="col" class="text-end">Authorized count</th></tr></thead><tbody>
+                {% for item in work_order_status_counts %}<tr><td>{{ item.label }}</td><td class="text-end">{{ item.count }}</td></tr>{% endfor %}
+            </tbody></table>
         </section>
     </div>
 </div>
 
-{% if user.software_role == "administrator" %}
-<section class="dashboard-section mt-4">
-    <div class="section-heading"><h2>Management watch</h2></div>
-    <div class="management-watch">
-        <div><span>Escalation level 1</span><strong>{{ metrics.escalation_level_1 }}</strong></div>
-        <div><span>Escalation level 2</span><strong>{{ metrics.escalation_level_2 }}</strong></div>
-        <div><span>Recurring-fault review</span><strong>{{ metrics.recurring_fault_candidates }}</strong></div>
-        <div><span>Active Facilities</span><strong>{{ metrics.active_facilities }}</strong></div>
-        <div><span>Active Assets</span><strong>{{ metrics.active_assets }}</strong></div>
-    </div>
-</section>
-{% endif %}
-
-<section class="dashboard-section mt-4" id="recent-completed">
-    <div class="section-heading"><h2>Recently completed</h2></div>
-    <div class="activity-list">
+<section class="card card-body shadow-sm">
+    <h2 class="h5">Recently completed work</h2>
+    <div class="list-group list-group-flush">
         {% for work_order in recent_completed %}
-            <a class="activity-row activity-row--link" href="{% if user.software_role == 'requester' %}{% url 'maintenance:work-order-history' work_order.reference %}{% else %}{{ work_order.get_absolute_url }}{% endif %}">
-                <div><strong>{{ work_order.maintenance_request.title }}</strong><small>{{ work_order.maintenance_request.facility }} · Updated {{ work_order.updated_at|date:"M j, Y H:i" }}</small></div>
-                <span class="badge text-bg-success">Closed</span>
+            <a class="list-group-item list-group-item-action px-0" href="{% if user.software_role == 'requester' %}{% url 'maintenance:work-order-history' work_order.reference %}{% else %}{{ work_order.get_absolute_url }}{% endif %}">
+                <strong>{{ work_order.maintenance_request.title }}</strong>
+                <span class="badge text-bg-success">Closed</span><br>
+                <small class="text-body-secondary">{{ work_order.maintenance_request.facility }} · updated {{ work_order.updated_at|date:"Y-m-d H:i" }}</small>
             </a>
-        {% empty %}<p class="text-body-secondary mb-0">No recently completed work.</p>{% endfor %}
+        {% empty %}
+            <p class="text-body-secondary mb-0">No recently completed work is visible within your authorization.</p>
+        {% endfor %}
     </div>
 </section>
 {% endblock %}

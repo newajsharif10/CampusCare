@@ -3,12 +3,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 
-from .models import (
-    ResponsibilityAssignment,
-    ResponsibilityAssignmentEvent,
-    ResponsibilityScope,
-    User,
-)
+from .models import ResponsibilityAssignment, ResponsibilityScope, User
 
 
 @admin.register(User)
@@ -58,20 +53,3 @@ class ResponsibilityAssignmentAdmin(admin.ModelAdmin):
             obj.created_by = request.user
         obj.full_clean()
         super().save_model(request, obj, form, change)
-
-
-@admin.register(ResponsibilityAssignmentEvent)
-class ResponsibilityAssignmentEventAdmin(admin.ModelAdmin):
-    list_display = ("assignment", "event_type", "actor", "occurred_at")
-    list_filter = ("event_type",)
-    search_fields = ("assignment__user__username", "actor__username", "summary")
-    list_select_related = ("assignment", "assignment__user", "actor")
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False

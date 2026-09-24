@@ -7,7 +7,6 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
 from django.shortcuts import render
-from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils import timezone
 from django.views import View
@@ -19,11 +18,9 @@ from facilities.permissions import assets_visible_to, facilities_visible_to
 from .forms import WorkOrderReportFilterForm
 from .models import (
     MaintenanceRequest,
-    Notification,
     PreventiveMaintenancePlan,
     WorkOrder,
 )
-from .insights import escalated_work_orders, recurring_fault_assets
 from .permissions import (
     maintenance_requests_visible_to,
     overdue_work_orders,
@@ -112,37 +109,38 @@ class DashboardView(LoginRequiredMixin, View):
         role_title = user.get_software_role_display()
 
         if user.software_role == User.SoftwareRole.REQUESTER:
+            for item in request_status_counts:
+                cards.append(
+                    metric(
+                        item["label"],
+                        item["count"],
+                        route_query(
+                            "maintenance:request-list", status=item["value"]
+                        ),
+                        "Your maintenance requests",
+                    )
+                )
             action_work_orders = work_order_queryset.filter(
                 status=WorkOrder.Status.VERIFICATION_PENDING
             ).select_related("maintenance_request", "maintenance_request__facility")
             metrics["needs_verification"] = action_work_orders.count()
             metrics["reopened"] = work_order_count_map[WorkOrder.Status.REOPENED]
-            cards = [
-                metric(
-                    "My requests",
-                    metrics["request_total"],
-                    reverse("maintenance:request-list"),
-                    "View requests →",
-                ),
+            cards.append(
                 metric(
                     "Needs verification",
                     metrics["needs_verification"],
                     "#needs-verification",
-                    "Review resolutions →",
-                ),
+                    "Your decision is required",
+                )
+            )
+            cards.append(
                 metric(
-                    "Reopened",
+                    "Reopened work",
                     metrics["reopened"],
                     "#work-order-summary",
-                    "View status →",
-                ),
-                metric(
-                    "Completed",
-                    work_order_count_map[WorkOrder.Status.CLOSED],
-                    "#recent-completed",
-                    "View recent work →",
-                ),
-            ]
+                    "Your requests returned to maintenance",
+                )
+            )
         elif user.software_role == User.SoftwareRole.FACILITY_COORDINATOR:
             awaiting_work_order = request_queryset.filter(
                 status=MaintenanceRequest.Status.APPROVED,
@@ -169,7 +167,14 @@ class DashboardView(LoginRequiredMixin, View):
                 metric(
                     "Approved without Work Order",
                     awaiting_work_order,
-                    description="Review approved requests →",
+                    description="Authorized work still needs explicit creation",
+                ),
+                metric(
+                    "Open Work Orders",
+                    work_order_count_map[WorkOrder.Status.OPEN],
+                    route_query(
+                        "maintenance:work-order-list", status=WorkOrder.Status.OPEN
+                    ),
                 ),
                 metric(
                     "Reopened Work Orders",
@@ -197,6 +202,7 @@ class DashboardView(LoginRequiredMixin, View):
                 WorkOrder.Status.IN_PROGRESS,
                 WorkOrder.Status.ON_HOLD,
                 WorkOrder.Status.REOPENED,
+                WorkOrder.Status.VERIFICATION_PENDING,
             ):
                 label = dict(WorkOrder.Status.choices)[status]
                 cards.append(
@@ -204,28 +210,27 @@ class DashboardView(LoginRequiredMixin, View):
                         label,
                         work_order_count_map[status],
                         route_query("maintenance:work-order-list", status=status),
-                        "View work →",
+                        "Your assigned work",
                     )
                 )
-            cards.append(
-                metric(
-                    "PM due",
-                    pm_due_count,
-                    route_query("maintenance:pm-list", due="yes"),
-                    "View schedules →",
-                )
+            cards.extend(
+                [
+                    metric(
+                        "Overdue assigned work",
+                        overdue_count,
+                        route_query("maintenance:work-order-list", overdue="yes"),
+                    ),
+                    metric(
+                        "Assigned PM due",
+                        pm_due_count,
+                        route_query("maintenance:pm-list", due="yes"),
+                    ),
+                ]
             )
         elif user.software_role == User.SoftwareRole.ADMINISTRATOR:
             active_facilities = facilities_visible_to(user).filter(is_active=True).count()
             active_assets = assets_visible_to(user).filter(is_active=True).exclude(
                 status=Asset.Status.RETIRED
-            ).count()
-            escalation_one = escalated_work_orders(work_order_queryset, 1, at=now).count()
-            escalation_two = escalated_work_orders(work_order_queryset, 2, at=now).count()
-            recurring_candidates = recurring_fault_assets(
-                assets_visible_to(user).filter(is_active=True),
-                work_order_queryset,
-                at=now,
             ).count()
             metrics.update(
                 {
@@ -235,26 +240,11 @@ class DashboardView(LoginRequiredMixin, View):
                         WorkOrder.Status.VERIFICATION_PENDING
                     ],
                     "reopened": work_order_count_map[WorkOrder.Status.REOPENED],
-                    "escalation_level_1": escalation_one,
-                    "escalation_level_2": escalation_two,
-                    "recurring_fault_candidates": recurring_candidates,
                 }
             )
             cards = [
-                metric(
-                    "Open work",
-                    work_order_count_map[WorkOrder.Status.OPEN],
-                    route_query(
-                        "maintenance:work-order-list", status=WorkOrder.Status.OPEN
-                    ),
-                    "View work orders →",
-                ),
-                metric(
-                    "Overdue",
-                    overdue_count,
-                    route_query("maintenance:work-order-list", overdue="yes"),
-                    "Review overdue work →",
-                ),
+                metric("Active Facilities", active_facilities, reverse("facilities:facility-list")),
+                metric("Active Assets", active_assets, reverse("facilities:asset-list")),
                 metric(
                     "Verification Pending",
                     metrics["verification_pending"],
@@ -262,7 +252,6 @@ class DashboardView(LoginRequiredMixin, View):
                         "maintenance:work-order-list",
                         status=WorkOrder.Status.VERIFICATION_PENDING,
                     ),
-                    "View work orders →",
                 ),
                 metric(
                     "Reopened Work Orders",
@@ -271,13 +260,16 @@ class DashboardView(LoginRequiredMixin, View):
                         "maintenance:work-order-list",
                         status=WorkOrder.Status.REOPENED,
                     ),
-                    "View reopened work →",
                 ),
                 metric(
-                    "PM due",
+                    "Overdue Work Orders",
+                    overdue_count,
+                    route_query("maintenance:work-order-list", overdue="yes"),
+                ),
+                metric(
+                    "PM due or overdue",
                     pm_due_count,
                     route_query("maintenance:pm-list", due="yes"),
-                    "View schedules →",
                 ),
             ]
 
@@ -501,36 +493,3 @@ class WorkOrderReportView(LoginRequiredMixin, View):
                 "querystring": query_values.urlencode(),
             },
         )
-
-
-class NotificationListView(LoginRequiredMixin, View):
-    PAGE_SIZE = 25
-
-    def get(self, request):
-        queryset = Notification.objects.filter(recipient=request.user)
-        page = Paginator(queryset, self.PAGE_SIZE).get_page(request.GET.get("page"))
-        return render(
-            request,
-            "maintenance/notification_list.html",
-            {"notifications": page.object_list, "page_obj": page},
-        )
-
-
-class NotificationMarkReadView(LoginRequiredMixin, View):
-    def post(self, request, pk):
-        notification = get_object_or_404(
-            Notification,
-            pk=pk,
-            recipient=request.user,
-        )
-        notification.mark_read()
-        return redirect("notifications")
-
-
-class NotificationMarkAllReadView(LoginRequiredMixin, View):
-    def post(self, request):
-        Notification.objects.filter(
-            recipient=request.user,
-            read_at__isnull=True,
-        ).update(read_at=timezone.now())
-        return redirect("notifications")

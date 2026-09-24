@@ -65,7 +65,6 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
-                "maintenance.context_processors.notification_summary",
             ],
         },
     },
@@ -125,22 +124,9 @@ MAINTENANCE_EVIDENCE_ALLOWED_MIME_TYPES = (
 )
 MAINTENANCE_EVIDENCE_ALLOWED_EXTENSIONS = ("jpg", "jpeg", "png", "webp")
 
-ESCALATION_LEVEL_1_DAYS = int(os.getenv("ESCALATION_LEVEL_1_DAYS", "3"))
-ESCALATION_LEVEL_2_DAYS = int(os.getenv("ESCALATION_LEVEL_2_DAYS", "7"))
-RECURRING_FAULT_THRESHOLD = int(os.getenv("RECURRING_FAULT_THRESHOLD", "3"))
-RECURRING_FAULT_WINDOW_DAYS = int(os.getenv("RECURRING_FAULT_WINDOW_DAYS", "90"))
-if not 0 < ESCALATION_LEVEL_1_DAYS < ESCALATION_LEVEL_2_DAYS:
-    raise ImproperlyConfigured(
-        "Escalation days must be positive and Level 2 must follow Level 1."
-    )
-if RECURRING_FAULT_THRESHOLD < 2 or RECURRING_FAULT_WINDOW_DAYS < 1:
-    raise ImproperlyConfigured(
-        "Recurring-fault threshold must be at least 2 and window days positive."
-    )
-
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 AUTH_USER_MODEL = "accounts.User"
 LOGIN_URL = "login"
-LOGIN_REDIRECT_URL = "dashboard"
+LOGIN_REDIRECT_URL = "accounts:profile"
 LOGOUT_REDIRECT_URL = "home"

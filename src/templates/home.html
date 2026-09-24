@@ -1,13 +1,14 @@
 {% extends "base.html" %}
-{% block title %}CampusCare | University Facility Maintenance{% endblock %}
+
+{% block title %}CampusCare | Campus Facility Maintenance Platform{% endblock %}
+
 {% block content %}
-<section class="public-home">
-    <h1>CampusCare</h1>
-    <p class="public-home__lead">Facility maintenance with clear responsibility from report to verified resolution.</p>
-    <div class="public-home__actions">
-        <a class="btn btn-primary" href="{% url 'login' %}">Sign in</a>
-        <a class="btn btn-outline-primary" href="{% url 'accounts:register' %}">Create requester account</a>
-    </div>
-    <div class="process-row" aria-label="CampusCare process"><span>Report</span><span>Authorize</span><span>Maintain</span><span>Verify</span></div>
+<section class="foundation-panel p-4 p-md-5 rounded-3">
+    <p class="text-uppercase small fw-semibold text-primary mb-2">Campus Facility Maintenance Platform</p>
+    <h1 class="display-6 fw-bold">CampusCare</h1>
+    <p class="lead mb-0">
+        A web-based facility maintenance, asset lifecycle, and service accountability
+        platform for university campuses.
+    </p>
 </section>
 {% endblock %}

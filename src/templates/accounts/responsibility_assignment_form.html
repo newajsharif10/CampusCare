@@ -5,13 +5,13 @@
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-lg-7">
-        <header class="page-header"><div><div class="page-header__eyebrow">Scoped authorization</div><h1>{% if object %}Edit{% else %}Create{% endif %} responsibility assignment</h1><p>This assignment is separate from the user's software role and must match it.</p></div></header>
+        <h1 class="h2 mb-3">{% if object %}Edit{% else %}Create{% endif %} responsibility assignment</h1>
         {% if object %}
             <div class="alert alert-light border">
                 <strong>{{ object.user.username }}</strong> · {{ object.get_capacity_display }} · {{ object.scope.name }}
             </div>
         {% endif %}
-        <form method="post" novalidate class="card card-body shadow-sm">
+        <form method="post" novalidate>
             {% csrf_token %}
             {% if form.non_field_errors %}
                 <div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>
