@@ -1,9 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Work Details | CampusCare{% endblock %}
 {% block content %}
-<div class="row justify-content-center"><div class="col-lg-8"><div class="card card-body shadow-sm">
-    <h1 class="h3">Diagnosis and Work Details</h1>
-    <p class="text-body-secondary">WO-{{ work_order.reference }} · {{ work_order.maintenance_request.title }}</p>
-    <form method="post" novalidate>{% csrf_token %}{{ form.as_p }}<div class="d-flex gap-2"><button class="btn btn-primary" type="submit">Save Details</button><a class="btn btn-outline-secondary" href="{{ work_order.get_absolute_url }}">Cancel</a></div></form>
-</div></div></div>
+<div class="row justify-content-center"><div class="col-lg-8">
+    <header class="page-header"><div><div class="page-header__eyebrow">WO-{{ work_order.reference }}</div><h1>Diagnosis and work details</h1><p>{{ work_order.maintenance_request.title }}</p></div></header>
+    <div class="card card-body shadow-sm"><form method="post" novalidate>{% csrf_token %}{{ form.as_p }}<div class="d-flex gap-2"><button class="btn btn-primary" type="submit">Save details</button><a class="btn btn-outline-secondary" href="{{ work_order.get_absolute_url }}">Cancel</a></div></form></div>
+</div></div>
 {% endblock %}

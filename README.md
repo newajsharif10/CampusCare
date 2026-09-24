@@ -5,8 +5,9 @@
 CampusCare is a university facility-maintenance platform planned around traceable requests,
 authorized work, repair evidence, and verified closure. The current software provides its
 project, authentication, responsibility-access, Facility hierarchy, Asset Registry, Maintenance
-Request review, scoped Work Orders, verified repair cycles, maintenance history, and basic
-Preventive Maintenance foundations.
+Request review, scoped Work Orders, verified repair cycles, maintenance history, Preventive
+Maintenance, management visibility, in-app notifications, Asset QR identity, contextual help,
+and a responsive role-aware interface.
 
 Course: CSE 3200 — Software Development Project II  
 University: Rajshahi University of Engineering & Technology (RUET)
@@ -18,17 +19,17 @@ CampusCare uses a simple server-rendered Django monolith:
 - Python with Django 5.2
 - PostgreSQL through psycopg
 - Django Templates, HTML5, CSS3, Bootstrap 5, and Vanilla JavaScript
-- Git and GitHub for version control
 
 ## Current Increment
 
-`v0.8.0 — Dashboard, Search, Reports & Final Management Visibility`
+`v0.9.0 — Functional Completion, Professional UI/UX Polish & Pre-Release Quality`
 
-This final core increment adds one role-aware operational dashboard, authorized cross-module
-search, and a scoped Work Order summary report. Every count, result, filter option, and report row
-is derived from the existing PostgreSQL records only after the current role and responsibility
-scope have been applied. v0.7 verification, reopening, history, Asset transitions, and Preventive
-Maintenance behavior remain unchanged.
+This pre-release increment closes confirmed first-release gaps with append-only Work Order and
+responsibility history, minimal in-app notifications, Asset QR identity, configurable derived
+two-level escalation, and configurable recurring-fault review. It also adds Requester-only
+self-registration, Administrator account management, a Help Center, contextual guidance, and a
+reusable responsive design system. Existing request/work separation, scope authorization,
+verification, reopening, Asset transitions, and Preventive Maintenance boundaries remain intact.
 
 ## Repository Structure
 
@@ -128,20 +129,25 @@ Manual PowerShell alternative:
 cd "D:\3-2\CSE 3200\CampusCare\src"
 ..\.venv\Scripts\python.exe .\manage.py check
 ..\.venv\Scripts\python.exe .\manage.py migrate
-..\.venv\Scripts\python.exe .\manage.py runserver 127.0.0.1:8000
+..\.venv\Scripts\python.exe .\manage.py runserver 127.0.0.1:8000 --insecure
 ```
 
-Then open `http://127.0.0.1:8000/`. The login route is `/accounts/login/`, and Django admin is
+Then open `http://127.0.0.1:8000/`. The login route is `/accounts/login/`, Requester registration
+is `/accounts/register/`, the authenticated Help Center is `/help/`, and Django admin is
 available at `/admin/` after a superuser is created from the same `src` working directory.
 
 ## Responsibility-Based Access
 
 - Every authenticated user can view only the user's own operational profile at
   `/accounts/profile/`.
+- New users may self-register only as Requesters at `/accounts/register/`. Coordinator,
+  Technician, and Administrator accounts can be created only through authenticated Administrator
+  account management at `/accounts/users/`.
 - A user with the CampusCare `Administrator / Facility Manager` Software Role can manage
   Responsibility Assignments at `/accounts/responsibilities/`.
-- Responsibility Scope definitions are configured through Django admin in v0.2. Concrete
-  facility, service-category, and assigned-work bindings belong to their later modules.
+- Responsibility Scope definitions remain managed data. Explicit Facility bindings and current
+  responsibility assignments work together with the user's software role; a role change never
+  grants Facility access automatically.
 - Django `is_staff` and `is_superuser` remain framework administration flags; they are not
   CampusCare Software Roles.
 - Role changes are not available through the operational profile or assignment forms.
@@ -152,8 +158,8 @@ available at `/admin/` after a superuser is created from the same `src` working 
   plus Facility Type filtering.
 - `/facilities/assets/` lists visible Assets and supports code/name/serial search plus category,
   facility, and lifecycle-status filters.
-- `/facilities/assets/<asset-code>/` is the stable QR-ready Asset identity route. No secret,
-  database primary key, or privileged operation is embedded in the route.
+- `/facilities/assets/<asset-code>/` is the stable Asset identity route. Its generated SVG QR
+  encodes only that safe route, and scanning still applies ordinary viewer authorization.
 - Administrator / Facility Manager can create, edit, activate, or deactivate Facilities and
   Assets, manage Asset Categories, and manage Facility Scope Bindings.
 - Coordinators and Technicians receive read-only access only through currently effective
@@ -233,6 +239,10 @@ available at `/admin/` after a superuser is created from the same `src` working 
 - The assigned, currently authorized Technician resumes a Reopened WorkOrder to In Progress.
   Later resolution submissions create Attempt #2 and beyond while retaining earlier snapshots,
   evidence, and verification decisions.
+- Accountable Work Order transitions are also recorded as immutable server-owned events. Initial
+  assignment notifies the selected Technician; approval/rejection, resolution submission, closure,
+  and reopening notify the relevant user through `/notifications/` without bypassing target
+  authorization.
 
 ## Maintenance History and Preventive Maintenance
 
@@ -271,16 +281,32 @@ available at `/admin/` after a superuser is created from the same `src` working 
   denied. Filters cover date, Facility, Asset, category, status, priority, assignee where
   applicable, and derived overdue state; sorting is restricted to a fixed allowlist and rows are
   paginated.
-- The SRS requires basic descriptive charts **or** summary reports. v0.8 implements the summary
-  report path, so Chart.js and persisted analytics counters were not added. Export, notifications,
-  scheduled report delivery, external search infrastructure, and new workflow actions remain
-  outside the v0.8 feature freeze.
+- Administrator visibility includes configurable derived Escalation Level 1/2 counts and
+  configurable recurring-fault review candidates. These indicators do not become workflow or
+  Asset states and do not require a scheduler.
+- The SRS requires basic descriptive charts **or** summary reports; CampusCare uses the summary
+  report path, so Chart.js and persisted analytics counters are not needed. Printable/exportable
+  reports, scheduled delivery, and external search infrastructure are not required by the final
+  SRS baseline and were not added.
+
+## Interface, Help, and Accessibility
+
+- The shared application shell exposes the current user's name and authoritative software role,
+  role-specific navigation, unread notification count, profile access, and POST-only sign-out.
+- `/help/` provides role-specific onboarding plus shared explanations for requests versus Work
+  Orders, verification/reopening, Preventive Maintenance, search, and reports.
+- Major operational pages use reusable page headers, compact filter tools, responsive table
+  overflow, explicit status labels, empty states, concise field help, and consistent feedback.
+- The interface includes semantic headings and labels, a skip link, visible keyboard focus,
+  responsive navigation, readable errors, and breakpoints designed for desktop, laptop, tablet,
+  and narrow mobile layouts.
 
 ## Current Status
 
-The v0.8 Dashboard, Search, Reports & Final Management Visibility increment is implemented without
-a schema change. The latest migration remains
-`maintenance.0007_remove_workorderresolutionevidence_work_order_and_more`, with all earlier
-migrations unchanged. Django system checks, migration-drift checks, and the full PostgreSQL
-developer suite are used for verification. Formal UAT and deployment remain shared team
-activities; consult the Week 08 progress record for exact evidence.
+CampusCare v0.9 is the functional and interface freeze candidate before formal UAT and release
+validation. The increment adds `accounts.0003_responsibilityassignmentevent` and
+`maintenance.0008_notification_workorderevent`; earlier migrations remain unchanged. Django
+system checks, zero migration drift, PostgreSQL connectivity, role-focused developer QA, and the
+full PostgreSQL suite are required before the freeze verdict. Formal stakeholder UAT, physical
+device/cross-browser certification, deployment, backup rehearsal, and release publishing remain
+post-v0.9 delivery work; consult the Week 09 progress record for exact evidence.

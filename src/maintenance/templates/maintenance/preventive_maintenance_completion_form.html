@@ -1,3 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Complete PM | CampusCare{% endblock %}
-{% block content %}<div class="row justify-content-center"><div class="col-lg-7"><div class="card card-body shadow-sm"><h1 class="h3">Record PM Completion</h1><p>{{ plan.title }} · due {{ plan.next_due_at|date:"Y-m-d H:i T" }}</p><p class="text-body-secondary">Completion actor/time and resulting next due date are server-controlled.</p><form method="post" novalidate>{% csrf_token %}{{ form.as_p }}<div class="d-flex gap-2"><button class="btn btn-success" type="submit">Record Completion</button><a class="btn btn-outline-secondary" href="{{ plan.get_absolute_url }}">Cancel</a></div></form></div></div></div>{% endblock %}
+{% block content %}<div class="row justify-content-center"><div class="col-lg-7">
+<header class="page-header"><div><div class="page-header__eyebrow">{{ plan.title }}</div><h1>Record PM completion</h1><p>Current due time: {{ plan.next_due_at|date:"Y-m-d H:i T" }}</p></div></header>
+<div class="card card-body shadow-sm"><form method="post" novalidate>{% csrf_token %}{{ form.as_p }}<div class="d-flex gap-2"><button class="btn btn-success" type="submit">Record completion</button><a class="btn btn-outline-secondary" href="{{ plan.get_absolute_url }}">Cancel</a></div></form></div>
+</div></div>{% endblock %}

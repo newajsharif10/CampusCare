@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Submit Resolution | CampusCare{% endblock %}
 {% block content %}
-<div class="row justify-content-center"><div class="col-lg-8"><div class="card card-body shadow-sm">
-    <h1 class="h3">Submit Resolution for Verification</h1>
-    <p class="text-body-secondary">WO-{{ work_order.reference }} · This does not close or verify the Work Order.</p>
+<div class="row justify-content-center"><div class="col-lg-8">
+    <header class="page-header"><div><div class="page-header__eyebrow">WO-{{ work_order.reference }}</div><h1>Submit resolution for verification</h1><p>This creates a new immutable resolution attempt; it does not close or verify the Work Order.</p></div></header>
+    <div class="card card-body shadow-sm">
     <div class="alert alert-info">A saved diagnosis, repair action, meaningful summary, and valid image evidence are required.</div>
-    <form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}{{ form.as_p }}<div class="d-flex gap-2"><button class="btn btn-success" type="submit">Submit for Verification</button><a class="btn btn-outline-secondary" href="{{ work_order.get_absolute_url }}">Cancel</a></div></form>
+    <form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}{{ form.as_p }}<div class="d-flex gap-2"><button class="btn btn-success" type="submit">Submit for verification</button><a class="btn btn-outline-secondary" href="{{ work_order.get_absolute_url }}">Cancel</a></div></form>
 </div></div></div>
 {% endblock %}

@@ -5,13 +5,15 @@
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-lg-8">
-        <div class="d-flex justify-content-between align-items-start gap-3 mb-4">
+        <header class="page-header">
             <div>
-                <h1 class="h2 mb-1">Create Work Order</h1>
+                <div class="page-header__eyebrow">Separate authorization step</div>
+                <h1>Create Work Order</h1>
                 <p class="text-body-secondary mb-0">From approved request MR-{{ maintenance_request.reference }}</p>
             </div>
             <a class="btn btn-outline-secondary" href="{{ maintenance_request.get_absolute_url }}">Back to request</a>
-        </div>
+        </header>
+
 
         <section class="card card-body shadow-sm mb-4">
             <h2 class="h5">Approved issue context</h2>
@@ -24,7 +26,7 @@
             </dl>
         </section>
 
-        <form method="post" class="card card-body shadow-sm">
+        <form method="post" class="card card-body shadow-sm" novalidate>
             {% csrf_token %}
             {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
             {% for field in form %}
@@ -36,7 +38,7 @@
                 </div>
             {% endfor %}
             <p class="text-body-secondary">The Work Order will start Open. Technician assignment is a separate action.</p>
-            <button class="btn btn-primary align-self-start" type="submit">Create Open Work Order</button>
+            <button class="btn btn-primary align-self-start" type="submit">Create open Work Order</button>
         </form>
     </div>
 </div>

@@ -62,7 +62,7 @@ class DashboardVisibilityTests(VisibilityTestBase):
             row.pk for row in response.context["recent_completed"]
         } | {row.pk for row in response.context["action_work_orders"]}
         self.assertNotIn(other.pk, visible_ids)
-        self.assertContains(response, "Your maintenance requests")
+        self.assertContains(response, "My requests")
         self.assertNotContains(response, str(other.reference))
         self.assertEqual(own.maintenance_request.requester, self.requester)
 

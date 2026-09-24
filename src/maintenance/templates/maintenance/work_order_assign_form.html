@@ -5,14 +5,15 @@
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-lg-7">
-        <div class="d-flex justify-content-between align-items-start gap-3 mb-4">
+        <header class="page-header">
             <div>
-                <h1 class="h2 mb-1">Assign Technician</h1>
+                <div class="page-header__eyebrow">Work Order assignment</div>
+                <h1>Assign Technician</h1>
                 <p class="text-body-secondary mb-0">WO-{{ work_order.reference }}</p>
             </div>
             <a class="btn btn-outline-secondary" href="{{ work_order.get_absolute_url }}">Back to Work Order</a>
-        </div>
-        <form method="post" class="card card-body shadow-sm">
+        </header>
+        <form method="post" class="card card-body shadow-sm" novalidate>
             {% csrf_token %}
             {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
             <p>Only active Maintenance Technicians with a current assignment and active exact-Facility binding are listed.</p>

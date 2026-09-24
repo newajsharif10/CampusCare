@@ -41,6 +41,7 @@ from .models import (
     MaintenanceRequestAttachment,
     PreventiveMaintenancePlan,
     WorkOrder,
+    WorkOrderEvent,
     WorkOrderMaintenanceNote,
     WorkOrderResolutionAttempt,
     WorkOrderResolutionEvidence,
@@ -497,6 +498,15 @@ class WorkOrderCreateView(CoordinatorRequiredMixin, View):
                     created_by=request.user,
                 )
                 work_order.save()
+                WorkOrderEvent.objects.create(
+                    work_order=work_order,
+                    event_type=WorkOrderEvent.EventType.CREATED,
+                    from_status="",
+                    to_status=WorkOrder.Status.OPEN,
+                    actor=request.user,
+                    note="Work Order created from an approved Maintenance Request.",
+                    occurred_at=work_order.created_at,
+                )
         except IntegrityError:
             existing = WorkOrder.objects.filter(
                 maintenance_request=maintenance_request
@@ -882,6 +892,7 @@ class WorkOrderHistoryView(LoginRequiredMixin, View):
                 "assigned_by",
             )
             .prefetch_related(
+                "events__actor",
                 "maintenance_notes",
                 "resolution_attempts__submitted_by",
                 "resolution_attempts__evidence",
@@ -912,10 +923,25 @@ class AssetMaintenanceHistoryView(LoginRequiredMixin, View):
             )
             .prefetch_related("resolution_attempts__verification")
         )
+        recurring_fault = None
+        if request.user.software_role in {
+            User.SoftwareRole.FACILITY_COORDINATOR,
+            User.SoftwareRole.ADMINISTRATOR,
+        }:
+            from .insights import recurring_fault_summary
+
+            recurring_fault = recurring_fault_summary(
+                asset,
+                work_order_history_visible_to(request.user),
+            )
         return render(
             request,
             "maintenance/asset_maintenance_history.html",
-            {"asset": asset, "work_orders": work_orders},
+            {
+                "asset": asset,
+                "work_orders": work_orders,
+                "recurring_fault": recurring_fault,
+            },
         )
 
 
