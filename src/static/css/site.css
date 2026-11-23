@@ -182,6 +182,7 @@ h2 { font-size: 1.25rem; }
 .identity-copy { display: flex; flex-direction: column; line-height: 1.15; max-width: 150px; }
 .identity-copy strong { color: #fff; font-size: .82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .identity-copy small { color: #b8c7d6; font-size: .7rem; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.identity-mobile-label { color: #fff; display: none; font-size: .82rem; font-weight: 650; }
 .dropdown-menu { border: 1px solid var(--cc-border); border-radius: 9px; box-shadow: var(--cc-shadow); min-width: 210px; padding: 6px; }
 .dropdown-item { border-radius: 5px; color: var(--cc-text); font-size: .875rem; padding: 8px 10px; }
 .dropdown-item:hover, .dropdown-item:focus { background: #f1f5f9; color: var(--cc-text); }
@@ -337,6 +338,7 @@ form > p { margin-bottom: 16px; }
 .workspace-option input:focus-visible + .workspace-card { outline: 3px solid rgba(37,99,235,.25); outline-offset: 2px; }
 .auth-fields { margin-top: 20px; }
 .auth-notice { color: var(--cc-muted); font-size: .82rem; margin-bottom: 18px; }
+.workspace-help { color: var(--cc-muted); font-size: .77rem; margin: 9px 0 0; }
 
 /* Public home */
 .public-home { margin: 9vh auto 5vh; max-width: 820px; text-align: center; }
@@ -390,6 +392,7 @@ code { background: #f2f4f7; border-radius: 4px; color: #344054; font-size: .82em
     .status-list div:nth-child(2) { border-top: 1px solid var(--cc-border); }
     .workspace-card { min-height: 70px; }
     .identity-copy { display: none; }
+    .identity-mobile-label { display: inline; }
     .page-actions .btn { flex: 1 1 auto; }
     .public-home { margin-top: 5vh; }
     .public-home__actions { align-items: stretch; flex-direction: column; }

@@ -197,6 +197,11 @@ class AssetDetailView(LoginRequiredMixin, DetailView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        from maintenance.permissions import (
+            WORK_ORDER_UNRESOLVED_STATUSES,
+            work_order_history_visible_to,
+        )
+
         context["can_manage"] = can_manage_facility_registry(self.request.user)
         context["show_internal"] = (
             self.request.user.software_role != self.request.user.SoftwareRole.REQUESTER
@@ -207,14 +212,21 @@ class AssetDetailView(LoginRequiredMixin, DetailView):
         context["qr_image_url"] = reverse_lazy(
             "facilities:asset-qr", kwargs={"asset_code": self.object.asset_code}
         )
+        context["current_work_orders"] = (
+            work_order_history_visible_to(self.request.user)
+            .filter(
+                maintenance_request__asset=self.object,
+                status__in=WORK_ORDER_UNRESOLVED_STATUSES,
+            )
+            .select_related("maintenance_request", "assigned_technician")
+            .order_by("due_at", "created_at")
+        )
         context["recurring_fault"] = None
         if self.request.user.software_role in {
             self.request.user.SoftwareRole.FACILITY_COORDINATOR,
             self.request.user.SoftwareRole.ADMINISTRATOR,
         }:
             from maintenance.insights import recurring_fault_summary
-            from maintenance.permissions import work_order_history_visible_to
-
             context["recurring_fault"] = recurring_fault_summary(
                 self.object,
                 work_order_history_visible_to(self.request.user),

@@ -22,14 +22,13 @@ CampusCare uses a simple server-rendered Django monolith:
 
 ## Current Increment
 
-`v0.9.0 — Functional Completion, Professional UI/UX Polish & Pre-Release Quality`
+`v0.10.0 — System Validation & Release Readiness`
 
-This pre-release increment closes confirmed first-release gaps with append-only Work Order and
-responsibility history, minimal in-app notifications, Asset QR identity, configurable derived
-two-level escalation, and configurable recurring-fault review. It also adds Requester-only
-self-registration, Administrator account management, a Help Center, contextual guidance, and a
-reusable responsive design system. Existing request/work separation, scope authorization,
-verification, reopening, Asset transitions, and Preventive Maintenance boundaries remain intact.
+This increment validates the completed v0.9 feature set against the final SRS and prepares the
+system for formal UAT. Dedicated PostgreSQL lifecycle, authorization, concurrency, representative
+performance, and real-browser checks are recorded under `docs/testing/v0.10.0/`. One confirmed
+Asset-page traceability defect was minimally corrected; no new product feature or later-version
+scope was introduced.
 
 ## Repository Structure
 

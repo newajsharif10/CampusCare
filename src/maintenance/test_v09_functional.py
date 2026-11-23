@@ -151,6 +151,18 @@ class NotificationAndAuditTests(TechnicianWorkflowTestBase):
 
 
 class QRAndManagementIndicatorTests(TechnicianWorkflowTestBase):
+    def test_asset_detail_surfaces_authorized_current_work_order(self):
+        work_order = self.create_work_order(
+            self.approve_request(asset=self.asset, title="Current Asset maintenance")
+        )
+        self.client.force_login(self.requester)
+
+        response = self.client.get(self.asset.get_absolute_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Current maintenance")
+        self.assertContains(response, str(work_order.reference))
+
     def test_asset_qr_is_generated_from_authorized_stable_route(self):
         self.client.force_login(self.administrator)
         url = reverse("facilities:asset-qr", args=[self.asset.asset_code])
