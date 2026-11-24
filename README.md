@@ -1,311 +1,211 @@
-# CampusCare
+# CampusCare v0.11.0
 
-**A Web-Based Facility Maintenance, Asset Lifecycle and Service Accountability Platform for University Campuses**
+**A Web-Based Campus Maintenance Request and Tracking Platform for University Facilities**
 
-CampusCare is a university facility-maintenance platform planned around traceable requests,
-authorized work, repair evidence, and verified closure. The current software provides its
-project, authentication, responsibility-access, Facility hierarchy, Asset Registry, Maintenance
-Request review, scoped Work Orders, verified repair cycles, maintenance history, Preventive
-Maintenance, management visibility, in-app notifications, Asset QR identity, contextual help,
-and a responsive role-aware interface.
+CampusCare is a focused, accountable university facility maintenance and request-tracking system developed for Rajshahi University of Engineering & Technology (RUET). It provides a streamlined maintenance lifecycle centered around traceable issue reports, coordinator-approved technician assignments, verified photographic repair evidence, and direct requester verification.
 
-Course: CSE 3200 — Software Development Project II  
-University: Rajshahi University of Engineering & Technology (RUET)
+- **Course:** CSE 3200 — Software Development Project II
+- **Institution:** Rajshahi University of Engineering & Technology (RUET)
+- **Current Version:** `v0.11.0 — Core Workflow Simplification & Demonstration Release`
 
-## Architecture and Technology
+---
 
-CampusCare uses a simple server-rendered Django monolith:
+## 1. Architecture and Technology
 
-- Python with Django 5.2
-- PostgreSQL through psycopg
-- Django Templates, HTML5, CSS3, Bootstrap 5, and Vanilla JavaScript
+CampusCare is built as a robust, server-rendered Django monolithic application:
 
-## Current Increment
+- **Backend:** Python 3.12+ / Django 5.2 (LTS)
+- **Database:** PostgreSQL via `psycopg` (with transactional row-level locking for concurrent safety)
+- **Frontend:** Django Templates, HTML5, CSS3, Bootstrap 5, and Vanilla JavaScript
+- **Security:** Session-based authentication, CSRF protection, strict server-side role validation, and responsibility-scoped access controls
 
-`v0.10.0 — System Validation & Release Readiness`
+---
 
-This increment validates the completed v0.9 feature set against the final SRS and prepares the
-system for formal UAT. Dedicated PostgreSQL lifecycle, authorization, concurrency, representative
-performance, and real-browser checks are recorded under `docs/testing/v0.10.0/`. One confirmed
-Asset-page traceability defect was minimally corrected; no new product feature or later-version
-scope was introduced.
+## 2. Four User Roles & Responsibilities
 
-## Repository Structure
+CampusCare defines four distinct, non-overlapping software roles:
 
-```text
-CampusCare/
-├── docs/
-│   ├── proposal/
-│   ├── srs/
-│   ├── design/
-│   ├── progress/
-│   └── testing/
-├── src/
-│   ├── accounts/
-│   ├── facilities/
-│   ├── maintenance/
-│   ├── config/
-│   ├── static/
-│   ├── templates/
-│   └── manage.py
-├── .env.example
-├── .gitignore
-├── run_campuscare.bat
-├── requirements.txt
-└── README.md
+| Role | Responsibility & Access Scope | Primary Actions |
+| :--- | :--- | :--- |
+| **Requester** (`REQUESTER`) | Students, faculty, and campus staff. Self-registration available. | Submit issue reports; view personal requests; inspect resolution evidence; verify repairs as **Fixed** or **Not Fixed**. |
+| **Facility Coordinator** (`FACILITY_COORDINATOR`) | Facility officers authorized over designated buildings or labs. | Review incoming campus requests; atomically **Approve & Assign** an eligible technician with priority and due date. |
+| **Maintenance Technician** (`MAINTENANCE_TECHNICIAN`) | Trade specialists (electrical, HVAC, plumbing, IT networking). | View assigned work orders; **Start Work**; record diagnostic and repair notes; attach photo evidence and submit resolution. |
+| **Administrator** (`ADMINISTRATOR`) | Central Maintenance and Facility Administration. | Campus-wide operational oversight; provision Coordinator/Technician accounts; manage facility hierarchies, assets, and responsibility scopes. |
+
+---
+
+## 3. Simplified Maintenance Lifecycle
+
+CampusCare v0.11.0 streamlines maintenance operations into an intuitive, accountable 4-step lifecycle:
+
+```
+[Requester]           [Facility Coordinator]          [Technician]               [Requester]
+Submit Request  ───►  Approve & Assign       ───►    Start Work & Repair  ───►  Verify Resolution
+(Submitted)           Technician (Assigned)          Submit Evidence (Pending)  ┌──┴──┐
+                                                                           Fixed    Not Fixed
+                                                                             │          │
+                                                                          (Closed)  (Reopened)
+                                                                                        │
+                                                                                Second Repair Cycle
 ```
 
-## Prerequisites
+1. **Issue Reporting (Submitted):**
+   - The Requester reports a facility or asset defect with an issue title, category, description, urgency, and optional photo attachment.
+2. **Unified Approval & Assignment (Assigned):**
+   - An authorized Facility Coordinator reviews the request and performs a single atomic **Approve & Assign** action, specifying priority, due date, and an eligible technician scoped to that facility.
+   - Exactly one `WorkOrder` is created in `ASSIGNED` status with PostgreSQL row-level locks.
+3. **Repair Execution & Evidence Submission (In Progress → Verification Pending):**
+   - The assigned Technician starts the repair (`IN_PROGRESS`), records diagnostic notes, and submits resolution with mandatory photographic repair evidence (`VERIFICATION_PENDING`).
+4. **Requester Verification & Single-ID Closure (Closed or Reopened):**
+   - The originating Requester inspects the technician's resolution summary and evidence.
+   - If **Fixed**, the Work Order transitions to `CLOSED` and eligible linked equipment returns to `OPERATIONAL` when no other active repair remains on that asset.
+   - If **Not Fixed**, the requester provides feedback, reopening the **same** Work Order (`REOPENED`, `reopen_count = 1`). No duplicate records or orphaned IDs are created.
 
-- A Python version compatible with Django 5.2 (the foundation was created with Python 3.14.7)
-- PostgreSQL server and PostgreSQL client tools
-- PowerShell commands below, or equivalent commands for another shell
+---
 
-## Local Setup
+## 4. Local Installation and Setup
 
-Create and activate a repository-local virtual environment:
+### Prerequisites
+- Python 3.12 or later
+- PostgreSQL 14+ database server and client tools
+- PowerShell (Windows) or Bash (Linux/macOS)
 
+### Step 1: Clone and Virtual Environment
 ```powershell
+# Navigate to the project root
+cd "D:\3-2\CSE 3200\v0.11.0\CampusCare"
+
+# Create and activate virtual environment
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-Install the pinned project dependencies:
-
+### Step 2: Install Pinned Dependencies
 ```powershell
-python -m pip install -r requirements.txt
+python -m pip install --upgrade pip
+pip install -r requirements.txt
 ```
 
-Copy the environment template and replace every placeholder with a local value:
-
+### Step 3: Configure Environment Variables
+Copy the environment template:
 ```powershell
 Copy-Item .env.example .env
 ```
-
-Generate a secret key without placing it in source code:
-
+Update `.env` with your PostgreSQL database credentials and generate a safe secret key:
 ```powershell
 python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
 ```
+Place the output in `SECRET_KEY` inside `.env`. (Note: `.env` is ignored by Git).
 
-Put that value in `SECRET_KEY` inside `.env`. The `.env` file is ignored by Git.
-
-## PostgreSQL Setup Assumptions
-
-Create a local PostgreSQL role and database that match the values you place in `.env`. For
-example, while connected as a PostgreSQL administrator:
-
-```sql
-CREATE ROLE campuscare_user WITH LOGIN PASSWORD 'choose-a-local-password';
-CREATE DATABASE campuscare OWNER campuscare_user;
+### Step 4: Database Initialization
+Run database migrations and Django system checks:
+```powershell
+.\.venv\Scripts\python.exe src\manage.py migrate
+.\.venv\Scripts\python.exe src\manage.py check
 ```
 
-Do not commit the chosen password. CampusCare is deliberately not configured to fall back to
-SQLite when PostgreSQL is unavailable.
+### Step 5: Run Automated Tests
+The test entry point creates two uniquely named disposable PostgreSQL databases and a temporary media directory. The configured PostgreSQL role needs permission to create test databases.
+```powershell
+.\.venv\Scripts\python.exe src\manage.py test
+```
 
-## Database and Development Commands
+### Step 6: Start Local Development Server
+On Windows, you can launch the application directly using the launcher script from the repository root:
+`cmd
+run_campuscare.bat
+`
+Alternatively, start the server manually using PowerShell:
+`powershell
+.\.venv\Scripts\python.exe src\manage.py runserver 127.0.0.1:8000
+`
+Open http://127.0.0.1:8000/ in your browser.
 
-Run Django commands from `src` so Windows autoreload resolves `manage.py` reliably:
+---
+
+## 5. RUET Demonstration Environment Setup
+
+Provision an empty PostgreSQL database owned by the application database role. Choose a name distinct from the development database configured in `DATABASE_NAME`. The following example assumes a DBA has already created `campuscare_ruet_demo` on the configured PostgreSQL server. Run these commands from the repository root after installing the pinned requirements in your application environment.
 
 ```powershell
-cd "D:\3-2\CSE 3200\CampusCare\src"
-..\.venv\Scripts\python.exe .\manage.py makemigrations --check
-..\.venv\Scripts\python.exe .\manage.py migrate
-..\.venv\Scripts\python.exe .\manage.py check
-..\.venv\Scripts\python.exe .\manage.py test
+$env:CAMPUSCARE_DEMO_DB_NAME = "campuscare_ruet_demo"
+python src/manage.py migrate --settings=config.demo_settings
+python src/manage.py seed_ruet_demo --database demo --confirm
+`
+
+On Windows, start the demonstration server with the dedicated launcher:
+`cmd
+run_campuscare_demo.bat
+`
+Alternatively, start the server manually using demo settings:
+`powershell
+python src/manage.py runserver 127.0.0.1:8000 --settings=config.demo_settings
 ```
 
-## Windows Launch
+The first command invoking Django applies migrations explicitly to the demo database. Seeding uses the regular settings and checks the selected alias, configured names and connected PostgreSQL database. The server uses the single-database demo settings so all four roles see the seeded data.
 
-Recommended: open `D:\3-2\CSE 3200\CampusCare` and double-click
-`run_campuscare.bat`. The launcher verifies the project virtual environment and `.env`, changes
-to `src`, runs Django checks and reviewed migrations, opens `http://127.0.0.1:8000/`, and keeps the
-development server console visible.
+The first seed writes random passwords to the project-root file `demo_accounts.v0.11.0.local.txt`. Restrict access to this file using the local account's filesystem permissions. The demo administrator has the CampusCare Administrator role. Existing passwords and repair progress survive ordinary reruns. If additional accounts need provisioning, supply a fresh ignored project-root filename with `--output-credentials`. An existing destination is preserved. An interrupted or failed first run can leave a reserved credential filename; use a fresh ignored filename on retry. Production markers prevent seeding. Previously created demo accounts without release provenance require a fresh dedicated database.
 
-Manual PowerShell alternative:
+New uploads are decoded using Pillow and stored as bounded binary evidence in the same database transaction as the maintenance record. Historical file-backed evidence continues to use the configured media directory. Include both the database and historical media when backing up an installation.
 
-```powershell
-cd "D:\3-2\CSE 3200\CampusCare\src"
-..\.venv\Scripts\python.exe .\manage.py check
-..\.venv\Scripts\python.exe .\manage.py migrate
-..\.venv\Scripts\python.exe .\manage.py runserver 127.0.0.1:8000 --insecure
-```
+---
 
-Then open `http://127.0.0.1:8000/`. The login route is `/accounts/login/`, Requester registration
-is `/accounts/register/`, the authenticated Help Center is `/help/`, and Django admin is
-available at `/admin/` after a superuser is created from the same `src` working directory.
+## 6. Demonstration Walkthrough
 
-## Responsibility-Based Access
+After seeding the RUET demonstration data, you can walk through the complete campus lifecycle across all four user perspectives:
 
-- Every authenticated user can view only the user's own operational profile at
-  `/accounts/profile/`.
-- New users may self-register only as Requesters at `/accounts/register/`. Coordinator,
-  Technician, and Administrator accounts can be created only through authenticated Administrator
-  account management at `/accounts/users/`.
-- A user with the CampusCare `Administrator / Facility Manager` Software Role can manage
-  Responsibility Assignments at `/accounts/responsibilities/`.
-- Responsibility Scope definitions remain managed data. Explicit Facility bindings and current
-  responsibility assignments work together with the user's software role; a role change never
-  grants Facility access automatically.
-- Django `is_staff` and `is_superuser` remain framework administration flags; they are not
-  CampusCare Software Roles.
-- Role changes are not available through the operational profile or assignment forms.
+### 1. Requester Self-Service & Issue Submission
+- Sign in as `ruet_student`.
+- Inspect the **Requester Dashboard** showing `My Total Requests`, `Awaiting Review`, and `Needs Verification`.
+- Click **Report an issue** to log an issue report in Dr. Q.K. Ahmad Bhaban (CSE Building).
+- Verify the request appears under `Awaiting Review` with status `SUBMITTED`.
 
-## Facilities and Assets
+### 2. Coordinator Unified Review & Assignment
+- Sign in as `ruet_coordinator`.
+- Inspect the **Facility Coordinator Dashboard** with incoming requests in the review queue.
+- Open the submitted request and use the single **Approve & Assign** form:
+  - Select Priority (`High` or `Urgent`).
+  - Choose a future completion date/time.
+  - Select an authorized technician (`ruet_technician`).
+- Click **Approve & Assign Technician** to transition the request to `APPROVED` and generate the assigned `WorkOrder` in one atomic operation.
 
-- `/facilities/` lists Facilities visible to the authenticated user and supports name/code search
-  plus Facility Type filtering.
-- `/facilities/assets/` lists visible Assets and supports code/name/serial search plus category,
-  facility, and lifecycle-status filters.
-- `/facilities/assets/<asset-code>/` is the stable Asset identity route. Its generated SVG QR
-  encodes only that safe route, and scanning still applies ordinary viewer authorization.
-- Administrator / Facility Manager can create, edit, activate, or deactivate Facilities and
-  Assets, manage Asset Categories, and manage Facility Scope Bindings.
-- Coordinators and Technicians receive read-only access only through currently effective
-  Responsibility Assignments and active, explicit Facility Scope Bindings.
-- Requesters can view active user-facing Facility and Asset identity information but cannot use
-  registry management pages.
-- A Facility binding authorizes only that exact Facility. Descendant access is never granted
-  implicitly; each additional Facility must be bound explicitly.
-- Retired Assets, inactive Facilities, inactive categories, and deactivated bindings remain stored
-  for future historical integrity. Ordinary user-facing querysets exclude inactive records.
+### 3. Technician Repair & Photographic Evidence
+- Sign in as `ruet_technician`.
+- Inspect the **Technician Dashboard** with active assigned work in `My Assigned Work Queue`.
+- Open the work order and click **Start Work** (status changes to `IN_PROGRESS`).
+- Record diagnosis details and append progress notes.
+- Click **Submit Resolution**: summarize the repair and upload before/after photographic evidence.
+- The work order transitions to `VERIFICATION_PENDING`.
 
-## Maintenance Requests
+### 4. Requester Verification & Single-ID Reopening
+- Sign in back as `ruet_student`.
+- The item appears in the dashboard's **Needs verification** direct action queue.
+- Click **Review resolution** to inspect the technician's repair summary and attached evidence photo.
+- **Fixed pathway.** Select `Fixed` to close this Work Order. If its linked asset is active and has not been retired, it stays Under Maintenance while another repair on that asset is Assigned, In Progress, On Hold, Verification Pending, or Reopened. It becomes Operational once none of those repairs remain. Closure preserves the condition of an inactive or retired asset.
+- **Not Fixed Pathway:** Select `Not Fixed` with feedback; the same work order transitions to `REOPENED` with `reopen_count = 1`. The technician can resume repair and submit Attempt #2 under the same accountable Work Order reference.
 
-- `/maintenance/requests/` lists only requests visible to the current role and responsibility
-  scope, with lightweight search and filters.
-- Requesters submit at `/maintenance/requests/new/` using an active Facility, optional compatible
-  active Asset, Maintenance Category, urgency suggestion, issue details, and optional JPG/PNG/WebP
-  evidence.
-- Duplicate active Asset requests produce a warning and require explicit confirmation, without
-  silently blocking a legitimate additional report.
-- Requesters see only their own request list, detail, status timeline, evidence, and decision
-  outcome. Submitted reports have no ordinary edit or delete route.
-- Facility Coordinators see only requests for Facilities reached through current assignments and
-  active explicit Facility Scope Bindings. Review actions are POST-only and allow only Submitted
-  to Under Review, then Under Review to Approved or Rejected.
-- Rejection requires a reason. Approval and rejection record the coordinator and decision time;
-  approved requests do not create Work Orders, assignments, priorities, or due dates.
-- Administrator / Facility Manager has all-request oversight and manages Maintenance Categories,
-  but is not a normal request decision actor under the current SRS. Technicians have no v0.4
-  operational request access.
-- Evidence is stored under generated names, validated by extension, MIME type, image signature,
-  and configurable size limit, and delivered only through parent-request authorization.
-- Service Category scope binding is deferred: the SRS leaves exact combined boundaries subject to
-  later validation, while v0.4 preserves the existing exact Facility-binding authorization.
+### 5. Administrator Oversight
+- Sign in as `ruet_admin`.
+- View campus-wide metrics: `Total Requests`, `Active Work Orders`, `Registered Facilities`, and `Total Assets`.
+- Access central administration to manage users, facility scope bindings, and asset inventories.
 
-## Work Orders and Assignment
+---
 
-- `/maintenance/work-orders/` provides authorization-first search/filtering and
-  `/maintenance/work-orders/<work-order-reference>/` provides role-appropriate details.
-- An in-scope Facility Coordinator explicitly creates one Open Work Order from an Approved
-  Maintenance Request. Approval never creates it automatically.
-- Each Maintenance Request can have at most one Work Order, enforced with a database one-to-one
-  relationship and transactional request-row locking during creation.
-- The Coordinator explicitly selects official Low, Medium, High, or Urgent priority and a future,
-  timezone-aware due date/time. Requester urgency remains advisory and is not copied.
-- Overdue is derived from the due date for every unresolved v0.7 Work Order state; it is not a
-  status and does not block valid Technician workflow.
-- An Open Work Order may be assigned once to an active Maintenance Technician with a current
-  Technician responsibility, active scope, and active binding to that exact Facility. Assignment
-  records the Technician, assigning Coordinator, and timestamp and changes Open to Assigned.
-- Technicians see only their own assigned Work Orders while their current exact-Facility scope
-  remains valid. Assigned work may move through In Progress, optional On Hold/Resume, and
-  Verification Pending. First Start records immutable `started_at` and moves an active linked
-  Asset to Under Maintenance atomically; facility-only work has no Asset side effect.
-- In Progress work supports controlled diagnosis, repair action, optional materials-used detail,
-  and append-only progress notes. On Hold requires a meaningful reason and retains the first start
-  and latest hold context when resumed.
-- Resolution requires a meaningful summary, saved diagnosis and repair action, and valid image
-  evidence as required by the SRS. Evidence uses generated names, shared image validation, and a
-  protected authorization-aware delivery route. Submission records actor/time and moves only to
-  Verification Pending.
-- Technician execution uses POST for mutations, CSRF protection, database transactions, Work
-  Order row locks, persisted-state rechecks, and the existing assigned-user plus current exact-
-  Facility responsibility rule. Priority, due date, assignment, and accountability fields remain
-  server-controlled.
-- Administrator / Facility Manager has all-Work-Order oversight but no ordinary creation or
-  assignment or Technician execution authority. Coordinators retain scoped oversight but cannot
-  impersonate a Technician. Requesters have no operational Work Order controls in v0.6.
-- Initial assignment only is implemented. Reassignment is deferred because the SRS does not
-  define a reassignment workflow.
-- Each resolution submission creates an immutable WorkOrder-local numbered attempt and binds its
-  protected evidence to that exact attempt. Existing v0.6 resolution data is migrated as Attempt
-  #1 without replacing the WorkOrder reference or first start time.
-- The originating Requester can record one Fixed or Not Fixed decision for the pending attempt.
-  Fixed closes the WorkOrder and returns an active linked Asset to Operational. Not Fixed requires
-  feedback, reopens the same WorkOrder, and keeps its linked Asset Under Maintenance.
-- The assigned, currently authorized Technician resumes a Reopened WorkOrder to In Progress.
-  Later resolution submissions create Attempt #2 and beyond while retaining earlier snapshots,
-  evidence, and verification decisions.
-- Accountable Work Order transitions are also recorded as immutable server-owned events. Initial
-  assignment notifies the selected Technician; approval/rejection, resolution submission, closure,
-  and reopening notify the relevant user through `/notifications/` without bypassing target
-  authorization.
+## 7. Project Documentation
 
-## Maintenance History and Preventive Maintenance
+Comprehensive technical documentation is maintained under the `docs/` directory:
 
-- WorkOrder history groups diagnosis/repair snapshots, evidence, and verification by numbered
-  resolution attempt. Authorized Asset and Facility history routes derive from the same scoped
-  WorkOrder visibility rules.
-- Facility Coordinators manage PM plans only for currently authorized exact Facilities;
-  Administrators have global PM oversight. Technicians see only their currently authorized plans.
-- An active PM plan records Facility, optional compatible Asset, category, instructions,
-  frequency in days, next due time, active state, and assigned eligible Technician. Due/overdue is
-  derived from `next_due_at`.
-- Only the assigned, currently authorized Technician can complete a due occurrence. Completion is
-  immutable, advances `next_due_at`, and retains the actor, server time, prior due time, resulting
-  due time, and note.
-- PM completion does not create or alter a corrective WorkOrder; the SRS does not require that
-  boundary crossing in v0.7.
-
-## Dashboard, Search, and Reports
-
-- `/dashboard/` is a single read-only, role-aware dashboard. Requesters see only their request
-  status, linked progress, verification actions, reopened work, and recent completion. Facility
-  Coordinators see exact-Facility request, Work Order, overdue, and PM visibility. Technicians see
-  only their currently authorized assigned work and assigned PM due items. Administrators receive
-  global operational totals and summaries.
-- Dashboard counts are calculated from authoritative records. Overdue means an unresolved Work
-  Order whose `due_at` is in the past; due PM means an active plan whose `next_due_at` has passed.
-  Neither condition is stored as a separate status or counter.
-- `/search/` performs a simple database-backed search across authorized Maintenance Requests,
-  Work Orders, Facilities, Assets, and Preventive Maintenance plans. It searches controlled
-  identity and classification fields, groups and paginates results by entity, and returns no
-  results for an empty query. Users, responsibility assignments, evidence metadata, and other
-  sensitive internal objects are excluded.
-- `/reports/work-orders/` provides a read-only operational summary to Facility Coordinators,
-  Maintenance Technicians, and Administrators. The base rows and every Facility, Asset, category,
-  and Technician filter option come from the authorized Work Order queryset. Requesters are
-  denied. Filters cover date, Facility, Asset, category, status, priority, assignee where
-  applicable, and derived overdue state; sorting is restricted to a fixed allowlist and rows are
-  paginated.
-- Administrator visibility includes configurable derived Escalation Level 1/2 counts and
-  configurable recurring-fault review candidates. These indicators do not become workflow or
-  Asset states and do not require a scheduler.
-- The SRS requires basic descriptive charts **or** summary reports; CampusCare uses the summary
-  report path, so Chart.js and persisted analytics counters are not needed. Printable/exportable
-  reports, scheduled delivery, and external search infrastructure are not required by the final
-  SRS baseline and were not added.
-
-## Interface, Help, and Accessibility
-
-- The shared application shell exposes the current user's name and authoritative software role,
-  role-specific navigation, unread notification count, profile access, and POST-only sign-out.
-- `/help/` provides role-specific onboarding plus shared explanations for requests versus Work
-  Orders, verification/reopening, Preventive Maintenance, search, and reports.
-- Major operational pages use reusable page headers, compact filter tools, responsive table
-  overflow, explicit status labels, empty states, concise field help, and consistent feedback.
-- The interface includes semantic headings and labels, a skip link, visible keyboard focus,
-  responsive navigation, readable errors, and breakpoints designed for desktop, laptop, tablet,
-  and narrow mobile layouts.
-
-## Current Status
-
-CampusCare v0.9 is the functional and interface freeze candidate before formal UAT and release
-validation. The increment adds `accounts.0003_responsibilityassignmentevent` and
-`maintenance.0008_notification_workorderevent`; earlier migrations remain unchanged. Django
-system checks, zero migration drift, PostgreSQL connectivity, role-focused developer QA, and the
-full PostgreSQL suite are required before the freeze verdict. Formal stakeholder UAT, physical
-device/cross-browser certification, deployment, backup rehearsal, and release publishing remain
-post-v0.9 delivery work; consult the Week 09 progress record for exact evidence.
+- **Implementation Blueprint:** [`docs/architecture/CampusCare_v0.11.0_Simplification_Blueprint.md`](docs/architecture/CampusCare_v0.11.0_Simplification_Blueprint.md)
+- **Progress Tracking:** [`docs/development/v0.11.0_Implementation_Progress.md`](docs/development/v0.11.0_Implementation_Progress.md)
+- **Task Reports:**
+  - [Task 1: Authentication & Navigation Simplification](docs/development/reports/Task_01_Authentication_Navigation.md)
+  - [Task 2: Maintenance Workflow Simplification](docs/development/reports/Task_02_Maintenance_Workflow.md)
+  - [Task 3: Dashboards, Assets & Feature Simplification](docs/development/reports/Task_03_Dashboards_Feature_Simplification.md)
+  - [Task 4: RUET Demonstration Environment](docs/development/reports/Task_04_RUET_Demonstration.md)
+  - [Task 5: Final Release Verification](docs/development/reports/Task_05_Final_Release_Verification.md)
+  - [Task 6: Final Audit Remediation](docs/development/reports/Task_06_Final_Audit_Remediation.md)
+  - [Task 7: Windows Launcher Repair](docs/development/reports/Task_07_Windows_Launcher_Repair.md)
+  - [Task 8: Final Acceptance Audit](docs/development/reports/Task_08_Final_Acceptance_Audit.md)
+  - [Task 9: RUET Demo Provisioning](docs/development/reports/Task_09_RUET_Demo_Provisioning.md)
+  - [Task 10: Demo Launcher Repair](docs/development/reports/Task_10_Demo_Launcher_Repair.md)
+  - [Task 11: Practical Usability & Workflow Evaluation](docs/development/reports/Task_11_Practical_Usability_Evaluation.md)

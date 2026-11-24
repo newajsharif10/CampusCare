@@ -7,8 +7,11 @@ from pathlib import Path
 
 def main():
     """Run administrative tasks."""
-    os.chdir(Path(__file__).resolve().parent)
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+    manage_file = Path(__file__).resolve()
+    os.chdir(manage_file.parent)
+    sys.argv[0] = str(manage_file)
+    settings_module = "config.test_settings" if sys.argv[1:2] == ["test"] else "config.settings"
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", settings_module)
     try:
         from django.core.management import execute_from_command_line
     except ImportError as exc:

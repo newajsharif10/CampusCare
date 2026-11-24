@@ -89,26 +89,70 @@
             </div>
         </section>
 
-        {% if can_review and maintenance_request.status == "submitted" %}
-            <form method="post" action="{% url 'maintenance:request-start-review' maintenance_request.reference %}" class="record-aside">
-                {% csrf_token %}
-                <h2 class="h5">Coordinator review</h2>
-                <p>Begin accountable review of this in-scope request.</p>
-                <button class="btn btn-primary" type="submit">Start review</button>
-            </form>
+        {% if approve_assign_form %}
+            <section class="record-aside mb-4">
+                <div class="card-body">
+                    <h2 class="h5">Approve & Assign Technician</h2>
+                    <p class="text-body-secondary small">Approve request and immediately assign an eligible technician.</p>
+                    <form method="post" action="{% url 'maintenance:request-approve-and-assign' maintenance_request.reference %}">
+                        {% csrf_token %}
+                        {% if approve_assign_form.non_field_errors %}
+                            <div class="alert alert-danger p-2 small mb-3">
+                                {{ approve_assign_form.non_field_errors }}
+                            </div>
+                        {% endif %}
+                        <div class="mb-3">
+                            <label class="form-label" for="{{ approve_assign_form.priority.id_for_label }}">Priority</label>
+                            {{ approve_assign_form.priority }}
+                            {% if approve_assign_form.priority.errors %}
+                                <div class="text-danger small">{{ approve_assign_form.priority.errors }}</div>
+                            {% endif %}
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="{{ approve_assign_form.due_at.id_for_label }}">Due Date & Time</label>
+                            {{ approve_assign_form.due_at }}
+                            {% if approve_assign_form.due_at.errors %}
+                                <div class="text-danger small">{{ approve_assign_form.due_at.errors }}</div>
+                            {% endif %}
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="{{ approve_assign_form.assigned_technician.id_for_label }}">Assign Technician</label>
+                            {{ approve_assign_form.assigned_technician }}
+                            {% if approve_assign_form.assigned_technician.errors %}
+                                <div class="text-danger small">{{ approve_assign_form.assigned_technician.errors }}</div>
+                            {% endif %}
+                        </div>
+                        <button class="btn btn-success w-100" type="submit">Approve & Assign Technician</button>
+                    </form>
+                </div>
+            </section>
+
+            <section class="record-aside">
+                <div class="card-body">
+                    <h2 class="h5">Reject Request</h2>
+                    <form method="post" action="{% url 'maintenance:request-reject' maintenance_request.reference %}">
+                        {% csrf_token %}
+                        <div class="mb-3">
+                            <label class="form-label" for="{{ reject_form.rejection_reason.id_for_label }}">Rejection reason</label>
+                            {{ reject_form.rejection_reason }}
+                        </div>
+                        <button class="btn btn-outline-danger w-100" type="submit">Reject Request</button>
+                    </form>
+                </div>
+            </section>
         {% elif can_review and maintenance_request.status == "under_review" %}
             <section class="record-aside">
-                <h2 class="h5">Coordinator decision</h2>
-                <form method="post" action="{% url 'maintenance:request-approve' maintenance_request.reference %}" class="mb-4">
-                    {% csrf_token %}
-                    <button class="btn btn-success w-100" type="submit">Approve request</button>
-                </form>
-                <form method="post" action="{% url 'maintenance:request-reject' maintenance_request.reference %}">
-                    {% csrf_token %}
-                    <label class="form-label" for="{{ reject_form.rejection_reason.id_for_label }}">Rejection reason</label>
-                    {{ reject_form.rejection_reason }}
-                    <button class="btn btn-outline-danger w-100 mt-3" type="submit">Reject request</button>
-                </form>
+                <div class="card-body">
+                    <h2 class="h5">Coordinator decision</h2>
+                    <form method="post" action="{% url 'maintenance:request-reject' maintenance_request.reference %}">
+                        {% csrf_token %}
+                        <div class="mb-3">
+                            <label class="form-label" for="{{ reject_form.rejection_reason.id_for_label }}">Rejection reason</label>
+                            {{ reject_form.rejection_reason }}
+                        </div>
+                        <button class="btn btn-outline-danger w-100" type="submit">Reject request</button>
+                    </form>
+                </div>
             </section>
         {% endif %}
     </div>

@@ -9,7 +9,6 @@
         <h1>{{ work_order.maintenance_request.title }}</h1>
         <span class="badge text-bg-primary fs-6">{{ work_order.get_status_display }}</span>
         {% if work_order.is_overdue %}<span class="badge text-bg-danger fs-6">Overdue</span>{% endif %}
-        {% if work_order.escalation_level %}<span class="badge text-bg-warning fs-6">{{ work_order.escalation_label }}</span>{% endif %}
     </div>
     <div class="d-flex flex-wrap gap-2">
         {% if can_assign %}<a class="btn btn-primary" href="{% url 'maintenance:work-order-assign' work_order.reference %}">Assign Technician</a>{% endif %}

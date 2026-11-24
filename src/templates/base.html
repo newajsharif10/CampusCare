@@ -34,27 +34,17 @@
                             <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'work-order-list' %}active{% endif %}" href="{% url 'maintenance:work-order-list' %}">Work orders</a></li>
                             <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'facility-list' %}active{% endif %}" href="{% url 'facilities:facility-list' %}">Facilities</a></li>
                             <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'asset-list' %}active{% endif %}" href="{% url 'facilities:asset-list' %}">Assets</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'pm-list' %}active{% endif %}" href="{% url 'maintenance:pm-list' %}">PM</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'work-order-report' %}active{% endif %}" href="{% url 'work-order-report' %}">Reports</a></li>
                         {% elif user.software_role == "maintenance_technician" %}
                             <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'work-order-list' %}active{% endif %}" href="{% url 'maintenance:work-order-list' %}">My work</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'pm-list' %}active{% endif %}" href="{% url 'maintenance:pm-list' %}">PM</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'work-order-report' %}active{% endif %}" href="{% url 'work-order-report' %}">Reports</a></li>
                         {% elif user.software_role == "administrator" %}
                             <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'request-list' %}active{% endif %}" href="{% url 'maintenance:request-list' %}">Requests</a></li>
                             <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'work-order-list' %}active{% endif %}" href="{% url 'maintenance:work-order-list' %}">Work orders</a></li>
                             <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'facility-list' %}active{% endif %}" href="{% url 'facilities:facility-list' %}">Facilities</a></li>
                             <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'asset-list' %}active{% endif %}" href="{% url 'facilities:asset-list' %}">Assets</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'pm-list' %}active{% endif %}" href="{% url 'maintenance:pm-list' %}">PM</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'work-order-report' %}active{% endif %}" href="{% url 'work-order-report' %}">Reports</a></li>
+                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'user-list' %}active{% endif %}" href="{% url 'accounts:user-list' %}">Users</a></li>
                         {% endif %}
-                        <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'search' %}active{% endif %}" href="{% url 'search' %}">Search</a></li>
                     </ul>
                     <div class="navbar-actions">
-                        <a class="notification-trigger" href="{% url 'notifications' %}" aria-label="Notifications{% if unread_notification_count %}, {{ unread_notification_count }} unread{% endif %}">
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
-                            {% if unread_notification_count %}<span class="notification-count">{{ unread_notification_count }}</span>{% endif %}
-                        </a>
                         <div class="dropdown">
                             <button class="profile-trigger dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Open account menu for {{ user.get_full_name|default:user.username }}">
                                 <span class="identity-avatar">{{ user.username|first|upper }}</span>
@@ -63,7 +53,6 @@
                             </button>
                             <ul class="dropdown-menu dropdown-menu-end">
                                 <li><a class="dropdown-item" href="{% url 'accounts:profile' %}">Profile</a></li>
-                                <li><a class="dropdown-item" href="{% url 'notifications' %}">Notifications</a></li>
                                 <li><a class="dropdown-item" href="{% url 'help' %}">Help &amp; guide</a></li>
                                 {% if user.is_campuscare_administrator %}
                                     <li><hr class="dropdown-divider"></li>

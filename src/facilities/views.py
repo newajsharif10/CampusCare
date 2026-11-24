@@ -45,6 +45,8 @@ class FacilityListView(LoginRequiredMixin, ListView):
 
     def get_queryset(self):
         queryset = facilities_visible_to(self.request.user).select_related("parent")
+        if self.request.GET.get("active") == "yes":
+            queryset = queryset.filter(is_active=True)
         query = self.request.GET.get("q", "").strip()
         facility_type = self.request.GET.get("type", "").strip()
         if query:
@@ -154,6 +156,8 @@ class AssetListView(LoginRequiredMixin, ListView):
         queryset = assets_visible_to(self.request.user).select_related(
             "category", "facility"
         )
+        if self.request.GET.get("active") == "yes":
+            queryset = queryset.filter(is_active=True).exclude(status=Asset.Status.RETIRED)
         query = self.request.GET.get("q", "").strip()
         category = self.request.GET.get("category", "").strip()
         facility = self.request.GET.get("facility", "").strip()

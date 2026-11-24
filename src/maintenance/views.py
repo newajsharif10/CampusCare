@@ -10,7 +10,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils.dateparse import parse_date
 from django.utils import timezone
 from django.views import View
@@ -22,6 +22,7 @@ from facilities.models import Asset, Facility
 from facilities.permissions import assets_visible_to, facilities_visible_to
 
 from .forms import (
+    ApproveAndAssignWorkOrderForm,
     MaintenanceCategoryForm,
     MaintenanceRequestForm,
     PreventiveMaintenanceCompletionForm,
@@ -39,6 +40,7 @@ from .models import (
     MaintenanceCategory,
     MaintenanceRequest,
     MaintenanceRequestAttachment,
+    Notification,
     PreventiveMaintenancePlan,
     WorkOrder,
     WorkOrderEvent,
@@ -96,7 +98,11 @@ class MaintenanceRequestListView(MaintenanceRequestAccessMixin, ListView):
                 | Q(title__icontains=query)
                 | Q(requester__username__icontains=query)
             )
-        if status in MaintenanceRequest.Status.values:
+        if status == "awaiting_review":
+            queryset = queryset.filter(status__in=(MaintenanceRequest.Status.SUBMITTED, MaintenanceRequest.Status.UNDER_REVIEW))
+        elif status == "closed":
+            queryset = queryset.filter(work_order__status=WorkOrder.Status.CLOSED)
+        elif status in MaintenanceRequest.Status.values:
             queryset = queryset.filter(status=status)
         if facility:
             queryset = queryset.filter(facility__code=facility)
@@ -109,7 +115,7 @@ class MaintenanceRequestListView(MaintenanceRequestAccessMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         authorized = self.authorized_queryset()
-        context["request_statuses"] = MaintenanceRequest.Status.choices
+        context["request_statuses"] = [("awaiting_review", "Awaiting review"), ("closed", "Verified closed"), *MaintenanceRequest.Status.choices]
         context["facility_options"] = Facility.objects.filter(
             maintenance_requests__in=authorized
         ).distinct()
@@ -161,6 +167,18 @@ class MaintenanceRequestDetailView(MaintenanceRequestAccessMixin, DetailView):
         context["can_create_work_order"] = can_create_work_order(
             self.request.user, self.object
         )
+        if (
+            context["can_review"]
+            and self.object.status
+            in {
+                MaintenanceRequest.Status.SUBMITTED,
+                MaintenanceRequest.Status.UNDER_REVIEW,
+            }
+            and not context["work_order"]
+        ):
+            context["approve_assign_form"] = ApproveAndAssignWorkOrderForm(
+                maintenance_request=self.object
+            )
         return context
 
 
@@ -174,6 +192,24 @@ class MaintenanceRequestCreateView(RequesterRequiredMixin, CreateView):
         kwargs["user"] = self.request.user
         return kwargs
 
+    def post(self, request, *args, **kwargs):
+        # Serializing retries per requester also covers reports without an asset.
+        self.object = None
+        with transaction.atomic():
+            User.objects.select_for_update().get(pk=request.user.pk)
+            form = self.get_form()
+            try:
+                key = form.fields["submission_key"].clean(form.data.get("submission_key"))
+            except ValidationError:
+                return self.form_invalid(form)
+            existing = MaintenanceRequest.objects.filter(requester=request.user, submission_key=key).first()
+            if existing:
+                return redirect(existing)
+            asset_pk = form.data.get("asset", "")
+            if asset_pk.isascii() and asset_pk.isdigit() and len(asset_pk) <= 18:
+                Asset.objects.select_for_update().filter(pk=int(asset_pk)).first()
+            return self.form_valid(form) if form.is_valid() else self.form_invalid(form)
+
     def form_valid(self, form):
         evidence = form.cleaned_data.get("evidence")
         duplicate_confirmed = bool(
@@ -182,6 +218,7 @@ class MaintenanceRequestCreateView(RequesterRequiredMixin, CreateView):
         try:
             with transaction.atomic():
                 self.object = form.save(commit=False)
+                self.object.submission_key = form.cleaned_data["submission_key"]
                 self.object.requester = self.request.user
                 self.object.status = MaintenanceRequest.Status.SUBMITTED
                 self.object.save()
@@ -263,6 +300,122 @@ class RejectRequestView(CoordinatorRequiredMixin, View):
         else:
             messages.success(request, "Request rejected with a recorded reason.")
         return redirect("maintenance:request-detail", reference=reference)
+
+
+class ApproveAndAssignView(CoordinatorRequiredMixin, View):
+    def get(self, request, reference):
+        return redirect("maintenance:request-detail", reference=reference)
+
+    def post(self, request, reference):
+        maintenance_request = get_object_or_404(
+            maintenance_requests_visible_to(request.user).select_related(
+                "facility", "asset", "requester"
+            ),
+            reference=reference,
+        )
+        if not can_review_maintenance_request(request.user, maintenance_request):
+            messages.error(request, "You are not authorized to review this request.")
+            return redirect("maintenance:request-detail", reference=reference)
+
+        form = ApproveAndAssignWorkOrderForm(
+            request.POST, maintenance_request=maintenance_request
+        )
+        if not form.is_valid():
+            detail_view = MaintenanceRequestDetailView()
+            detail_view.request = request
+            detail_view.args = ()
+            detail_view.kwargs = {"reference": reference}
+            detail_view.object = maintenance_request
+            context = detail_view.get_context_data(object=maintenance_request)
+            context["approve_assign_form"] = form
+            for error in form.non_field_errors():
+                messages.error(request, error)
+            for field, errors in form.errors.items():
+                if field != "__all__":
+                    for err in errors:
+                        messages.error(
+                            request, f"{field.replace('_', ' ').capitalize()}: {err}"
+                        )
+            return render(request, "maintenance/request_detail.html", context)
+
+        try:
+            with transaction.atomic():
+                locked_request = get_object_or_404(
+                    maintenance_requests_visible_to(request.user)
+                    .select_for_update(of=("self",))
+                    .select_related("facility"),
+                    reference=reference,
+                )
+                if locked_request.status not in {
+                    MaintenanceRequest.Status.SUBMITTED,
+                    MaintenanceRequest.Status.UNDER_REVIEW,
+                }:
+                    messages.error(
+                        request,
+                        f"Request cannot be approved in its current state ({locked_request.get_status_display()}).",
+                    )
+                    return redirect("maintenance:request-detail", reference=reference)
+
+                if (
+                    hasattr(locked_request, "work_order")
+                    or WorkOrder.objects.filter(maintenance_request=locked_request).exists()
+                ):
+                    messages.error(
+                        request, "This request already has an associated Work Order."
+                    )
+                    return redirect("maintenance:request-detail", reference=reference)
+
+                technician = form.cleaned_data["assigned_technician"]
+                priority = form.cleaned_data["priority"]
+                due_at = form.cleaned_data["due_at"]
+
+                locked_request.approve(request.user)
+
+                now = timezone.now()
+                work_order = WorkOrder(
+                    maintenance_request=locked_request,
+                    priority=priority,
+                    due_at=due_at,
+                    status=WorkOrder.Status.ASSIGNED,
+                    created_by=request.user,
+                    assigned_technician=technician,
+                    assigned_by=request.user,
+                    assigned_at=now,
+                )
+                work_order.save()
+
+                WorkOrderEvent.objects.create(
+                    work_order=work_order,
+                    event_type=WorkOrderEvent.EventType.ASSIGNED,
+                    from_status="",
+                    to_status=WorkOrder.Status.ASSIGNED,
+                    actor=request.user,
+                    note=f"Approved and directly assigned to {technician.get_full_name() or technician.username}.",
+                    occurred_at=now,
+                )
+
+                Notification.objects.create(
+                    recipient=technician,
+                    event_type=Notification.EventType.WORK_ASSIGNED,
+                    title="New Work Order assigned",
+                    message=f"Work Order for '{locked_request.title}' has been assigned to you.",
+                    target_path=work_order.get_absolute_url(),
+                )
+        except IntegrityError:
+            messages.error(
+                request,
+                "A database conflict occurred or a Work Order already exists for this request.",
+            )
+            return redirect("maintenance:request-detail", reference=reference)
+        except ValidationError as error:
+            messages.error(request, validation_message(error))
+            return redirect("maintenance:request-detail", reference=reference)
+
+        messages.success(
+            request,
+            f"Request approved and Work Order assigned to {technician.get_full_name() or technician.username}.",
+        )
+        return redirect(work_order)
 
 
 class MaintenanceRequestAttachmentView(MaintenanceRequestAccessMixin, View):
@@ -358,7 +511,9 @@ class WorkOrderListView(WorkOrderAccessMixin, ListView):
                 | Q(maintenance_request__reference__icontains=query)
                 | Q(maintenance_request__title__icontains=query)
             )
-        if status in WorkOrder.Status.values:
+        if status == "active":
+            queryset = queryset.exclude(status__in=(WorkOrder.Status.CLOSED, WorkOrder.Status.OPEN))
+        elif status in WorkOrder.Status.values:
             queryset = queryset.filter(status=status)
         if priority in WorkOrder.Priority.values:
             queryset = queryset.filter(priority=priority)
@@ -379,7 +534,7 @@ class WorkOrderListView(WorkOrderAccessMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         authorized = self.authorized_queryset()
-        context["work_order_statuses"] = WorkOrder.Status.choices
+        context["work_order_statuses"] = [("active", "Active work orders"), *WorkOrder.Status.choices]
         context["work_order_priorities"] = WorkOrder.Priority.choices
         context["facility_options"] = Facility.objects.filter(
             maintenance_requests__work_order__in=authorized
@@ -834,13 +989,16 @@ class WorkOrderVerificationView(RequesterRequiredMixin, View):
             verification__isnull=True
         ).order_by("-attempt_number").first()
 
-    def render_form(self, work_order, form):
+    def render_form(self, work_order, form=None):
+        attempt = self.pending_attempt(work_order)
+        if form is None:
+            form = WorkOrderVerificationForm(initial={"attempt_id": attempt.pk if attempt else None})
         return render(
             self.request,
             self.template_name,
             {
                 "work_order": work_order,
-                "resolution_attempt": self.pending_attempt(work_order),
+                "resolution_attempt": attempt,
                 "form": form,
             },
         )
@@ -850,7 +1008,7 @@ class WorkOrderVerificationView(RequesterRequiredMixin, View):
         if not can_verify_as_requester(request.user, work_order):
             messages.error(request, "This Work Order is not awaiting your verification.")
             return redirect(work_order.maintenance_request)
-        return self.render_form(work_order, WorkOrderVerificationForm())
+        return self.render_form(work_order)
 
     def post(self, request, reference):
         work_order = self.get_work_order(reference)
@@ -864,6 +1022,7 @@ class WorkOrderVerificationView(RequesterRequiredMixin, View):
                     request.user,
                     form.cleaned_data["outcome"],
                     form.cleaned_data["comment"],
+                    attempt_id=form.cleaned_data["attempt_id"],
                 )
         except (IntegrityError, ValidationError) as error:
             form.add_error(

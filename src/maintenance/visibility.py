@@ -101,119 +101,212 @@ class DashboardView(LoginRequiredMixin, View):
             .order_by("-updated_at", "-pk")[:5]
         )
 
+        active_statuses = (
+            WorkOrder.Status.ASSIGNED,
+            WorkOrder.Status.IN_PROGRESS,
+            WorkOrder.Status.ON_HOLD,
+            WorkOrder.Status.VERIFICATION_PENDING,
+            WorkOrder.Status.REOPENED,
+        )
+        active_work_orders_count = work_order_queryset.filter(
+            status__in=active_statuses
+        ).count()
+
         metrics = {
             "overdue_work_orders": overdue_count,
             "pm_due": pm_due_count,
             "request_total": request_queryset.count(),
             "work_order_total": work_order_queryset.count(),
+            "active_work_orders": active_work_orders_count,
         }
         cards = []
         action_work_orders = WorkOrder.objects.none()
+        pending_requests = MaintenanceRequest.objects.none()
+        technician_work_queue = WorkOrder.objects.none()
+        recent_activity = WorkOrder.objects.none()
         role_title = user.get_software_role_display()
 
         if user.software_role == User.SoftwareRole.REQUESTER:
             action_work_orders = work_order_queryset.filter(
                 status=WorkOrder.Status.VERIFICATION_PENDING
-            ).select_related("maintenance_request", "maintenance_request__facility")
-            metrics["needs_verification"] = action_work_orders.count()
-            metrics["reopened"] = work_order_count_map[WorkOrder.Status.REOPENED]
+            ).select_related(
+                "maintenance_request",
+                "maintenance_request__facility",
+                "assigned_technician",
+            ).order_by("-updated_at")
+            awaiting_review_count = request_queryset.filter(
+                status__in=[
+                    MaintenanceRequest.Status.SUBMITTED,
+                    MaintenanceRequest.Status.UNDER_REVIEW,
+                ]
+            ).count()
+            closed_count = work_order_count_map[WorkOrder.Status.CLOSED]
+            metrics.update(
+                {
+                    "needs_verification": action_work_orders.count(),
+                    "awaiting_review": awaiting_review_count,
+                    "reopened": work_order_count_map[WorkOrder.Status.REOPENED],
+                    "resolved_closed": closed_count,
+                }
+            )
             cards = [
                 metric(
-                    "My requests",
+                    "My Total Requests",
                     metrics["request_total"],
                     reverse("maintenance:request-list"),
-                    "View requests →",
+                    "My requests across campus",
                 ),
                 metric(
-                    "Needs verification",
+                    "Awaiting Review",
+                    awaiting_review_count,
+                    route_query(
+                        "maintenance:request-list",
+                        status="awaiting_review",
+                    ),
+                    "Pending coordinator review",
+                ),
+                metric(
+                    "Needs Verification",
                     metrics["needs_verification"],
                     "#needs-verification",
-                    "Review resolutions →",
+                    "Requires your confirmation",
                 ),
                 metric(
-                    "Reopened",
-                    metrics["reopened"],
-                    "#work-order-summary",
-                    "View status →",
-                ),
-                metric(
-                    "Completed",
-                    work_order_count_map[WorkOrder.Status.CLOSED],
-                    "#recent-completed",
-                    "View recent work →",
+                    "Resolved & Closed",
+                    closed_count,
+                    route_query("maintenance:request-list", status="closed"),
+                    "Repairs verified and closed",
                 ),
             ]
         elif user.software_role == User.SoftwareRole.FACILITY_COORDINATOR:
+            pending_review_count = request_queryset.filter(
+                status__in=[
+                    MaintenanceRequest.Status.SUBMITTED,
+                    MaintenanceRequest.Status.UNDER_REVIEW,
+                ]
+            ).count()
+            reopened_count = work_order_count_map[WorkOrder.Status.REOPENED]
             awaiting_work_order = request_queryset.filter(
                 status=MaintenanceRequest.Status.APPROVED,
                 work_order__isnull=True,
             ).count()
             metrics.update(
                 {
+                    "pending_review": pending_review_count,
                     "awaiting_review": request_count_map[
                         MaintenanceRequest.Status.SUBMITTED
                     ],
                     "awaiting_work_order": awaiting_work_order,
-                    "reopened": work_order_count_map[WorkOrder.Status.REOPENED],
+                    "reopened": reopened_count,
+                    "active_work_orders": active_work_orders_count,
                 }
             )
             cards = [
                 metric(
-                    "Awaiting review",
-                    metrics["awaiting_review"],
+                    "Pending Review",
+                    pending_review_count,
                     route_query(
                         "maintenance:request-list",
-                        status=MaintenanceRequest.Status.SUBMITTED,
+                        status="awaiting_review",
                     ),
+                    "Incoming requests to review",
                 ),
                 metric(
-                    "Approved without Work Order",
-                    awaiting_work_order,
-                    description="Review approved requests →",
+                    "Active Work Orders",
+                    active_work_orders_count,
+                    route_query("maintenance:work-order-list", status="active"),
+                    "Currently in execution",
                 ),
                 metric(
                     "Reopened Work Orders",
-                    metrics["reopened"],
+                    reopened_count,
                     route_query(
                         "maintenance:work-order-list",
                         status=WorkOrder.Status.REOPENED,
                     ),
+                    "Repairs marked Not Fixed",
                 ),
                 metric(
                     "Overdue Work Orders",
                     overdue_count,
                     route_query("maintenance:work-order-list", overdue="yes"),
-                ),
-                metric(
-                    "PM due or overdue",
-                    pm_due_count,
-                    route_query("maintenance:pm-list", due="yes"),
+                    "Past assigned due date",
                 ),
             ]
+            pending_requests = (
+                request_queryset.filter(
+                    status__in=[
+                        MaintenanceRequest.Status.SUBMITTED,
+                        MaintenanceRequest.Status.UNDER_REVIEW,
+                    ],
+                    work_order__isnull=True,
+                )
+                .select_related("facility", "requester", "category")
+                .order_by("-submitted_at")[:10]
+            )
         elif user.software_role == User.SoftwareRole.MAINTENANCE_TECHNICIAN:
-            metrics["reopened"] = work_order_count_map[WorkOrder.Status.REOPENED]
-            for status in (
-                WorkOrder.Status.ASSIGNED,
-                WorkOrder.Status.IN_PROGRESS,
-                WorkOrder.Status.ON_HOLD,
-                WorkOrder.Status.REOPENED,
-            ):
-                label = dict(WorkOrder.Status.choices)[status]
-                cards.append(
-                    metric(
-                        label,
-                        work_order_count_map[status],
-                        route_query("maintenance:work-order-list", status=status),
-                        "View work →",
-                    )
-                )
-            cards.append(
+            assigned_count = work_order_count_map[WorkOrder.Status.ASSIGNED]
+            in_progress_count = work_order_count_map[WorkOrder.Status.IN_PROGRESS]
+            on_hold_count = work_order_count_map[WorkOrder.Status.ON_HOLD]
+            reopened_count = work_order_count_map[WorkOrder.Status.REOPENED]
+            metrics.update(
+                {
+                    "technician_backlog": assigned_count + in_progress_count + on_hold_count + reopened_count,
+                    "assigned": assigned_count,
+                    "in_progress": in_progress_count,
+                    "on_hold": on_hold_count,
+                    "reopened": reopened_count,
+                }
+            )
+            cards = [
                 metric(
-                    "PM due",
-                    pm_due_count,
-                    route_query("maintenance:pm-list", due="yes"),
-                    "View schedules →",
+                    "Assigned",
+                    assigned_count,
+                    route_query(
+                        "maintenance:work-order-list", status=WorkOrder.Status.ASSIGNED
+                    ),
+                    "Ready to start work",
+                ),
+                metric(
+                    "In Progress",
+                    in_progress_count,
+                    route_query(
+                        "maintenance:work-order-list", status=WorkOrder.Status.IN_PROGRESS
+                    ),
+                    "Active repairs underway",
+                ),
+                metric(
+                    "On Hold",
+                    on_hold_count,
+                    route_query(
+                        "maintenance:work-order-list", status=WorkOrder.Status.ON_HOLD
+                    ),
+                    "Awaiting parts or access",
+                ),
+                metric(
+                    "Reopened / Needs Attention",
+                    reopened_count,
+                    route_query(
+                        "maintenance:work-order-list", status=WorkOrder.Status.REOPENED
+                    ),
+                    "Requires re-inspection",
+                ),
+            ]
+            technician_work_queue = (
+                work_order_queryset.filter(
+                    status__in=[
+                        WorkOrder.Status.ASSIGNED,
+                        WorkOrder.Status.IN_PROGRESS,
+                        WorkOrder.Status.ON_HOLD,
+                        WorkOrder.Status.REOPENED,
+                    ]
                 )
+                .select_related(
+                    "maintenance_request",
+                    "maintenance_request__facility",
+                    "maintenance_request__asset",
+                )
+                .order_by("due_at")[:10]
             )
         elif user.software_role == User.SoftwareRole.ADMINISTRATOR:
             active_facilities = facilities_visible_to(user).filter(is_active=True).count()
@@ -238,48 +331,43 @@ class DashboardView(LoginRequiredMixin, View):
                     "escalation_level_1": escalation_one,
                     "escalation_level_2": escalation_two,
                     "recurring_fault_candidates": recurring_candidates,
+                    "active_work_orders": active_work_orders_count,
                 }
             )
             cards = [
                 metric(
-                    "Open work",
-                    work_order_count_map[WorkOrder.Status.OPEN],
-                    route_query(
-                        "maintenance:work-order-list", status=WorkOrder.Status.OPEN
-                    ),
-                    "View work orders →",
+                    "Total Requests",
+                    metrics["request_total"],
+                    reverse("maintenance:request-list"),
+                    "All campus requests",
                 ),
                 metric(
-                    "Overdue",
-                    overdue_count,
-                    route_query("maintenance:work-order-list", overdue="yes"),
-                    "Review overdue work →",
+                    "Active Work Orders",
+                    active_work_orders_count,
+                    route_query("maintenance:work-order-list", status="active"),
+                    "All campus active work",
                 ),
                 metric(
-                    "Verification Pending",
-                    metrics["verification_pending"],
-                    route_query(
-                        "maintenance:work-order-list",
-                        status=WorkOrder.Status.VERIFICATION_PENDING,
-                    ),
-                    "View work orders →",
+                    "Registered Facilities",
+                    active_facilities,
+                    route_query("facilities:facility-list", active="yes"),
+                    "Active campus facilities",
                 ),
                 metric(
-                    "Reopened Work Orders",
-                    metrics["reopened"],
-                    route_query(
-                        "maintenance:work-order-list",
-                        status=WorkOrder.Status.REOPENED,
-                    ),
-                    "View reopened work →",
-                ),
-                metric(
-                    "PM due",
-                    pm_due_count,
-                    route_query("maintenance:pm-list", due="yes"),
-                    "View schedules →",
+                    "Total Assets",
+                    active_assets,
+                    route_query("facilities:asset-list", active="yes"),
+                    "Active campus equipment",
                 ),
             ]
+            recent_activity = (
+                work_order_queryset.select_related(
+                    "maintenance_request",
+                    "maintenance_request__facility",
+                    "assigned_technician",
+                )
+                .order_by("-updated_at")[:10]
+            )
 
         return render(
             request,
@@ -291,6 +379,9 @@ class DashboardView(LoginRequiredMixin, View):
                 "request_status_counts": request_status_counts,
                 "work_order_status_counts": work_order_status_counts,
                 "action_work_orders": action_work_orders,
+                "pending_requests": pending_requests,
+                "technician_work_queue": technician_work_queue,
+                "recent_activity": recent_activity,
                 "recent_completed": recent_completed,
                 "show_request_summary": user.software_role
                 in {

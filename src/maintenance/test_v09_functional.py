@@ -57,6 +57,7 @@ class NotificationAndAuditTests(TechnicianWorkflowTestBase):
             self.requester,
             WorkOrderVerification.Outcome.FIXED,
             "Repair confirmed.",
+            attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
         )
         closed = Notification.objects.get(event_type=Notification.EventType.WORK_CLOSED)
         self.assertEqual(closed.recipient, self.technician)

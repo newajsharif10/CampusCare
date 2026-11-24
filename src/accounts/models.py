@@ -11,6 +11,8 @@ from django.utils import timezone
 class User(AbstractUser):
     """CampusCare authentication identity with one application role."""
 
+    demo_identity = models.UUIDField(null=True, unique=True, editable=False)
+
     class SoftwareRole(models.TextChoices):
         REQUESTER = "requester", "Requester"
         FACILITY_COORDINATOR = "facility_coordinator", "Facility Coordinator"

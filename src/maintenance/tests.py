@@ -1,6 +1,7 @@
 """Focused v0.4 model, authorization, workflow, and upload tests."""
 
 import tempfile
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
+from maintenance.test_images import VALID_PNG
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -139,6 +141,7 @@ class MaintenanceTestBase(TestCase):
 
     def valid_submission_data(self, **overrides):
         data = {
+            "submission_key": uuid.uuid4(),
             "facility": self.facility.pk,
             "asset": "",
             "category": self.category.pk,
@@ -316,7 +319,7 @@ class RequesterSubmissionAndIsolationTests(MaintenanceTestBase):
         self.client.force_login(self.requester)
         evidence = SimpleUploadedFile(
             "student supplied name.png",
-            b"\x89PNG\r\n\x1a\n" + b"evidence",
+            VALID_PNG,
             content_type="image/png",
         )
         response = self.client.post(
@@ -350,13 +353,28 @@ class RequesterSubmissionAndIsolationTests(MaintenanceTestBase):
         self.assertContains(response, "exceeds the configured upload-size limit")
         self.assertFalse(MaintenanceRequest.objects.exists())
 
+    def test_legacy_file_backed_attachment_remains_readable(self):
+        from pathlib import Path
+        from django.conf import settings
+        report = self.make_request()
+        attachment = MaintenanceRequestAttachment.objects.create(
+            maintenance_request=report, uploader=self.requester,
+            file=SimpleUploadedFile("example.png", VALID_PNG, content_type="image/png"),
+        )
+        name = "legacy-attachment.png"
+        (Path(settings.MEDIA_ROOT) / name).write_bytes(VALID_PNG)
+        MaintenanceRequestAttachment.objects.filter(pk=attachment.pk).update(file=name, image_bytes=None)
+        attachment.refresh_from_db()
+        with attachment.file.open("rb") as stream:
+            self.assertEqual(stream.read(), VALID_PNG)
+
     def test_storage_failure_rolls_back_request_and_attachment(self):
         self.client.force_login(self.requester)
         evidence = SimpleUploadedFile(
-            "valid.png", b"\x89PNG\r\n\x1a\nvalid", content_type="image/png"
+            "valid.png", VALID_PNG, content_type="image/png"
         )
         with patch(
-            "django.core.files.storage.filesystem.FileSystemStorage._save",
+            "maintenance.models.retain_upload",
             side_effect=OSError("storage unavailable"),
         ):
             response = self.client.post(
@@ -577,7 +595,7 @@ class OversightAttachmentAndRegressionTests(MaintenanceTestBase):
         attachment = MaintenanceRequestAttachment.objects.create(
             maintenance_request=maintenance_request,
             uploader=self.requester,
-            file=SimpleUploadedFile("evidence.png", b"image", content_type="image/png"),
+            file=SimpleUploadedFile("evidence.png", VALID_PNG, content_type="image/png"),
         )
         url = reverse("maintenance:attachment-view", args=[attachment.pk])
         for user in (self.requester, self.coordinator, self.administrator):

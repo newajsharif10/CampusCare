@@ -35,6 +35,11 @@ urlpatterns = [
         name="request-approve",
     ),
     path(
+        "requests/<uuid:reference>/approve-and-assign/",
+        views.ApproveAndAssignView.as_view(),
+        name="request-approve-and-assign",
+    ),
+    path(
         "requests/<uuid:reference>/reject/",
         views.RejectRequestView.as_view(),
         name="request-reject",

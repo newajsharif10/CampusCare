@@ -36,6 +36,7 @@ def maintenance_requests_visible_to(user):
 def can_review_maintenance_request(user, maintenance_request):
     return bool(
         user.is_authenticated
+        and User.objects.filter(pk=user.pk, is_active=True, software_role=User.SoftwareRole.FACILITY_COORDINATOR).exists()
         and user.software_role == User.SoftwareRole.FACILITY_COORDINATOR
         and facilities_visible_to(user).filter(
             pk=maintenance_request.facility_id
@@ -116,12 +117,10 @@ def work_order_history_visible_to(user):
 
 def can_create_work_order(user, maintenance_request):
     return bool(
-        user.is_authenticated
-        and user.is_active
-        and user.software_role == User.SoftwareRole.FACILITY_COORDINATOR
-        and maintenance_request.status == MaintenanceRequest.Status.APPROVED
-        and facilities_visible_to(user).filter(
-            pk=maintenance_request.facility_id
+        can_review_maintenance_request(user, maintenance_request)
+        and MaintenanceRequest.objects.filter(
+            pk=maintenance_request.pk, facility_id=maintenance_request.facility_id,
+            status=MaintenanceRequest.Status.APPROVED,
         ).exists()
         and not WorkOrder.objects.filter(
             maintenance_request=maintenance_request
@@ -191,6 +190,7 @@ def can_assign_work_order(user, work_order):
     return bool(
         user.is_authenticated
         and user.is_active
+        and User.objects.filter(pk=user.pk, is_active=True, software_role=User.SoftwareRole.FACILITY_COORDINATOR).exists()
         and user.software_role == User.SoftwareRole.FACILITY_COORDINATOR
         and work_order.status == WorkOrder.Status.OPEN
         and not work_order.assigned_technician_id

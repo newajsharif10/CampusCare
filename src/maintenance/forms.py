@@ -1,7 +1,7 @@
 """Safe request-submission, review, and category forms."""
 
+import uuid
 from datetime import datetime, time, timedelta
-from pathlib import Path
 
 from django import forms
 from django.conf import settings
@@ -13,6 +13,7 @@ from accounts.models import User
 from facilities.models import Asset, Facility
 from facilities.permissions import assets_visible_to, facilities_visible_to
 
+from .evidence import validate_evidence_image
 from .models import (
     MaintenanceCategory,
     MaintenanceRequest,
@@ -38,30 +39,8 @@ class BootstrapFormMixin:
                 field.widget.attrs["class"] = "form-control"
 
 
-def validate_evidence_image(evidence):
-    """Apply the shared CampusCare size, MIME, extension, and signature policy."""
-    if evidence.size > settings.MAINTENANCE_EVIDENCE_MAX_BYTES:
-        raise ValidationError("The image exceeds the configured upload-size limit.")
-
-    allowed_mimes = set(settings.MAINTENANCE_EVIDENCE_ALLOWED_MIME_TYPES)
-    if evidence.content_type not in allowed_mimes:
-        raise ValidationError("Upload a JPG, PNG, or WebP image.")
-
-    header = evidence.read(16)
-    evidence.seek(0)
-    extension = Path(evidence.name).suffix.lower()
-    signatures = {
-        ".jpg": header.startswith(b"\xff\xd8\xff"),
-        ".jpeg": header.startswith(b"\xff\xd8\xff"),
-        ".png": header.startswith(b"\x89PNG\r\n\x1a\n"),
-        ".webp": header.startswith(b"RIFF") and header[8:12] == b"WEBP",
-    }
-    if not signatures.get(extension, False):
-        raise ValidationError("The uploaded content is not a valid supported image.")
-    return evidence
-
-
 class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
+    submission_key = forms.UUIDField(initial=uuid.uuid4, widget=forms.HiddenInput)
     evidence = forms.FileField(
         required=False,
         help_text="Optional JPG, PNG, or WebP image; maximum 5 MB.",
@@ -123,7 +102,7 @@ class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
             duplicate_exists = MaintenanceRequest.objects.filter(
                 asset=asset,
                 status__in=MaintenanceRequest.ACTIVE_ASSET_REQUEST_STATUSES,
-            ).exists()
+            ).exclude(work_order__status=WorkOrder.Status.CLOSED).exists()
             if duplicate_exists:
                 raise ValidationError(
                     "This Asset already has an active Maintenance Request. "
@@ -179,6 +158,55 @@ class WorkOrderCreateForm(BootstrapFormMixin, forms.ModelForm):
         if due_at and due_at <= timezone.now():
             raise ValidationError("Due date and time must be in the future.")
         return due_at
+
+
+class ApproveAndAssignWorkOrderForm(BootstrapFormMixin, forms.Form):
+    priority = forms.ChoiceField(
+        choices=WorkOrder.Priority.choices,
+        help_text="Official operational priority.",
+    )
+    due_at = forms.DateTimeField(
+        widget=forms.DateTimeInput(
+            attrs={"type": "datetime-local"},
+            format="%Y-%m-%dT%H:%M",
+        ),
+        input_formats=("%Y-%m-%dT%H:%M",),
+        help_text="Expected completion deadline (must be in the future).",
+    )
+    assigned_technician = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        label="Assigned Technician",
+        help_text="Active technician with responsibility authorization for this facility.",
+    )
+
+    def __init__(self, *args, maintenance_request, **kwargs):
+        self.maintenance_request = maintenance_request
+        super().__init__(*args, **kwargs)
+        self.fields["assigned_technician"].queryset = (
+            technicians_eligible_for_facility(maintenance_request.facility).order_by(
+                "username"
+            )
+        )
+        self.apply_bootstrap_classes()
+
+    def clean_due_at(self):
+        due_at = self.cleaned_data.get("due_at")
+        if due_at and due_at <= timezone.now():
+            raise ValidationError("Due date and time must be in the future.")
+        return due_at
+
+    def clean_assigned_technician(self):
+        technician = self.cleaned_data.get("assigned_technician")
+        if technician:
+            from .permissions import technicians_eligible_for_facility
+
+            if not technicians_eligible_for_facility(
+                self.maintenance_request.facility
+            ).filter(pk=technician.pk).exists():
+                raise ValidationError(
+                    "The selected user is not an eligible Technician for this Facility."
+                )
+        return technician
 
 
 class WorkOrderAssignmentForm(BootstrapFormMixin, forms.Form):
@@ -264,6 +292,7 @@ class WorkOrderResolutionForm(BootstrapFormMixin, forms.Form):
 
 
 class WorkOrderVerificationForm(BootstrapFormMixin, forms.Form):
+    attempt_id = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     outcome = forms.ChoiceField(choices=WorkOrderVerification.Outcome.choices)
     comment = forms.CharField(
         label="Feedback",

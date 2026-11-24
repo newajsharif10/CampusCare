@@ -25,18 +25,6 @@ class CampusCareLoginView(LoginView):
     authentication_form = CampusCareAuthenticationForm
     template_name = "registration/login.html"
 
-    def form_valid(self, form):
-        selected_workspace = form.cleaned_data.get("selected_workspace")
-        response = super().form_valid(form)
-        if selected_workspace and selected_workspace != form.get_user().software_role:
-            messages.info(
-                self.request,
-                "This account belongs to the "
-                f"{form.get_user().get_software_role_display()} workspace. "
-                "Continue using your assigned CampusCare profile.",
-            )
-        return response
-
 
 class RequesterRegistrationView(View):
     template_name = "registration/login.html"

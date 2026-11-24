@@ -19,7 +19,8 @@
                 <div class="alert alert-warning">{{ form.non_field_errors }}</div>
             {% endif %}
             {% for field in form %}
-                {% if field.name == "confirm_duplicate" %}
+                {% if field.is_hidden %}{{ field }}{{ field.errors }}
+                {% elif field.name == "confirm_duplicate" %}
                     <div class="form-check mb-3">
                         {{ field }}
                         <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label>

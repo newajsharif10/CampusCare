@@ -32,19 +32,10 @@
                 </form>
             {% else %}
                 <h1 class="auth-heading">Sign in to CampusCare</h1>
-                <p class="auth-subtitle">Your account determines your role and access. Select the matching workspace, then sign in.</p>
+                <p class="auth-subtitle">Enter your username and password to access your account.</p>
                 {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">The username or password was not accepted. Please try again.</div>{% endif %}
                 {% if next and user.is_authenticated %}<div class="alert alert-warning" role="alert">Your account cannot access that page.</div>{% endif %}
                 <form method="post" novalidate>{% csrf_token %}<input type="hidden" name="next" value="{{ next }}">
-                    <fieldset aria-describedby="workspace-help"><legend class="form-label mb-2">Workspace guide</legend>
-                        <div class="workspace-grid">
-                            <div class="workspace-option"><input id="workspace-requester" name="selected_workspace" value="requester" type="radio" {% if form.selected_workspace.value == 'requester' or not form.selected_workspace.value %}checked{% endif %}><label class="workspace-card" for="workspace-requester"><strong>Requester</strong><small>Report and track issues</small></label></div>
-                            <div class="workspace-option"><input id="workspace-coordinator" name="selected_workspace" value="facility_coordinator" type="radio" {% if form.selected_workspace.value == 'facility_coordinator' %}checked{% endif %}><label class="workspace-card" for="workspace-coordinator"><strong>Coordinator</strong><small>Review and assign work</small></label></div>
-                            <div class="workspace-option"><input id="workspace-technician" name="selected_workspace" value="maintenance_technician" type="radio" {% if form.selected_workspace.value == 'maintenance_technician' %}checked{% endif %}><label class="workspace-card" for="workspace-technician"><strong>Technician</strong><small>Perform assigned work</small></label></div>
-                            <div class="workspace-option"><input id="workspace-administrator" name="selected_workspace" value="administrator" type="radio" {% if form.selected_workspace.value == 'administrator' %}checked{% endif %}><label class="workspace-card" for="workspace-administrator"><strong>Administrator</strong><small>Manage campus operations</small></label></div>
-                        </div>
-                        <p class="workspace-help" id="workspace-help">This selection does not change your account role or permissions.</p>
-                    </fieldset>
                     <div class="auth-fields">
                         <div class="mb-3"><label class="form-label" for="{{ form.username.id_for_label }}">Username</label>{{ form.username }}</div>
                         <div class="mb-3"><label class="form-label" for="{{ form.password.id_for_label }}">Password</label>{{ form.password }}</div>
