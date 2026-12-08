@@ -1,7 +1,7 @@
 """Safe request-submission, review, and category forms."""
 
+import uuid
 from datetime import datetime, time, timedelta
-from pathlib import Path
 
 from django import forms
 from django.conf import settings
@@ -10,9 +10,11 @@ from django.core.validators import FileExtensionValidator
 from django.utils import timezone
 
 from accounts.models import User
+from facilities.presentation import equipment_name
 from facilities.models import Asset, Facility
-from facilities.permissions import assets_visible_to, facilities_visible_to
+from facilities.permissions import assets_visible_to, facilities_visible_to, visible_location_paths
 
+from .evidence import validate_evidence_image
 from .models import (
     MaintenanceCategory,
     MaintenanceRequest,
@@ -21,6 +23,7 @@ from .models import (
     WorkOrderVerification,
 )
 from .permissions import (
+    maintenance_requests_visible_to,
     overdue_work_orders,
     technicians_eligible_for_facility,
     technicians_eligible_for_work_order,
@@ -30,7 +33,7 @@ from .permissions import (
 class BootstrapFormMixin:
     def apply_bootstrap_classes(self):
         for field in self.fields.values():
-            if isinstance(field.widget, forms.CheckboxInput):
+            if isinstance(field.widget, (forms.CheckboxInput, forms.RadioSelect)):
                 field.widget.attrs["class"] = "form-check-input"
             elif isinstance(field.widget, forms.Select):
                 field.widget.attrs["class"] = "form-select"
@@ -38,30 +41,16 @@ class BootstrapFormMixin:
                 field.widget.attrs["class"] = "form-control"
 
 
-def validate_evidence_image(evidence):
-    """Apply the shared CampusCare size, MIME, extension, and signature policy."""
-    if evidence.size > settings.MAINTENANCE_EVIDENCE_MAX_BYTES:
-        raise ValidationError("The image exceeds the configured upload-size limit.")
-
-    allowed_mimes = set(settings.MAINTENANCE_EVIDENCE_ALLOWED_MIME_TYPES)
-    if evidence.content_type not in allowed_mimes:
-        raise ValidationError("Upload a JPG, PNG, or WebP image.")
-
-    header = evidence.read(16)
-    evidence.seek(0)
-    extension = Path(evidence.name).suffix.lower()
-    signatures = {
-        ".jpg": header.startswith(b"\xff\xd8\xff"),
-        ".jpeg": header.startswith(b"\xff\xd8\xff"),
-        ".png": header.startswith(b"\x89PNG\r\n\x1a\n"),
-        ".webp": header.startswith(b"RIFF") and header[8:12] == b"WEBP",
-    }
-    if not signatures.get(extension, False):
-        raise ValidationError("The uploaded content is not a valid supported image.")
-    return evidence
+class FacilityAssetSelect(forms.Select):
+    def create_option(self, name, value, *args, **kwargs):
+        option = super().create_option(name, value, *args, **kwargs)
+        if value:
+            option["attrs"]["data-facility"] = value.instance.facility_id
+        return option
 
 
 class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
+    submission_key = forms.UUIDField(initial=uuid.uuid4, widget=forms.HiddenInput)
     evidence = forms.FileField(
         required=False,
         help_text="Optional JPG, PNG, or WebP image; maximum 5 MB.",
@@ -73,7 +62,7 @@ class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
     )
     confirm_duplicate = forms.BooleanField(
         required=False,
-        label="Submit anyway if an active request already exists for this Asset",
+        label="This is a separate issue with the same equipment",
         help_text="Leave unchecked unless the form warns you about a possible duplicate.",
     )
 
@@ -87,7 +76,7 @@ class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
             "title",
             "description",
         )
-        widgets = {"description": forms.Textarea(attrs={"rows": 5})}
+        widgets = {"description": forms.Textarea(attrs={"rows": 5}), "asset": FacilityAssetSelect}
 
     def __init__(self, *args, user, **kwargs):
         self.user = user
@@ -101,7 +90,29 @@ class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
         self.fields["category"].queryset = MaintenanceCategory.objects.filter(
             is_active=True
         )
+        location = self.fields["facility"]
+        paths = visible_location_paths(location.queryset)
+        location.label_from_instance = lambda facility: paths.get(facility.pk, facility.name)
+        location.label = "Location"
+        location.empty_label = "Choose a location"
+        location.help_text = "Choose the closest listed room, lab or building."
+        self.fields["category"].label = "Issue category"
+        self.fields["category"].empty_label = "Choose the kind of problem"
+        self.fields["category"].label_from_instance = lambda category: category.name
+        self.fields["category"].help_text = ""
+        self.fields["asset"].label = "Equipment (optional)"
+        self.fields["asset"].help_text = "Choose an item only if it is listed here."
+        self.fields["asset"].widget.attrs["aria-describedby"] = "asset-guidance"
         self.fields["asset"].required = False
+        self.fields["asset"].empty_label = "General location issue or unlisted item"
+        self.fields["asset"].label_from_instance = lambda item: equipment_name(item.name)
+        self.fields["requester_urgency"].label = "Suggested urgency"
+        self.fields["requester_urgency"].help_text = "The coordinator sets the repair priority."
+        self.fields["title"].label = "Short title"
+        self.fields["title"].widget.attrs["placeholder"] = "For example, water leaking under the sink"
+        self.fields["description"].widget.attrs["placeholder"] = "What happened, and where did you notice it?"
+        self.fields["evidence"].label = "Photo (optional)"
+        self.order_fields(("facility", "asset", "category", "title", "description", "requester_urgency", "evidence", "confirm_duplicate"))
         self.apply_bootstrap_classes()
 
     def clean_evidence(self):
@@ -117,17 +128,21 @@ class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
         if asset and facility and asset.facility_id != facility.pk:
             self.add_error(
                 "asset",
-                "The selected Asset does not belong to the selected Facility.",
+                "Choose equipment at the selected location.",
             )
-        if asset and not cleaned_data.get("confirm_duplicate"):
-            duplicate_exists = MaintenanceRequest.objects.filter(
+        if asset and facility and asset.facility_id == facility.pk:
+            duplicates = MaintenanceRequest.objects.filter(
                 asset=asset,
                 status__in=MaintenanceRequest.ACTIVE_ASSET_REQUEST_STATUSES,
-            ).exists()
-            if duplicate_exists:
+            ).exclude(work_order__status=WorkOrder.Status.CLOSED)
+            self.has_duplicate = duplicates.exists()
+            if self.has_duplicate and not cleaned_data.get("confirm_duplicate"):
+                self.visible_duplicate = maintenance_requests_visible_to(self.user).filter(
+                    pk__in=duplicates.values("pk")
+                ).first()
                 raise ValidationError(
-                    "This Asset already has an active Maintenance Request. "
-                    "Review it first, or select the confirmation checkbox to submit anyway."
+                    "An active issue already exists for this equipment. "
+                    "If this is a separate issue, select the confirmation checkbox and submit again."
                 )
         return cleaned_data
 
@@ -179,6 +194,55 @@ class WorkOrderCreateForm(BootstrapFormMixin, forms.ModelForm):
         if due_at and due_at <= timezone.now():
             raise ValidationError("Due date and time must be in the future.")
         return due_at
+
+
+class ApproveAndAssignWorkOrderForm(BootstrapFormMixin, forms.Form):
+    priority = forms.ChoiceField(
+        choices=WorkOrder.Priority.choices,
+        help_text="Official operational priority.",
+    )
+    due_at = forms.DateTimeField(
+        widget=forms.DateTimeInput(
+            attrs={"type": "datetime-local"},
+            format="%Y-%m-%dT%H:%M",
+        ),
+        input_formats=("%Y-%m-%dT%H:%M",),
+        help_text="Expected completion deadline (must be in the future).",
+    )
+    assigned_technician = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        label="Assigned Technician",
+        help_text="Active technician with responsibility authorization for this facility.",
+    )
+
+    def __init__(self, *args, maintenance_request, **kwargs):
+        self.maintenance_request = maintenance_request
+        super().__init__(*args, **kwargs)
+        self.fields["assigned_technician"].queryset = (
+            technicians_eligible_for_facility(maintenance_request.facility).order_by(
+                "username"
+            )
+        )
+        self.apply_bootstrap_classes()
+
+    def clean_due_at(self):
+        due_at = self.cleaned_data.get("due_at")
+        if due_at and due_at <= timezone.now():
+            raise ValidationError("Due date and time must be in the future.")
+        return due_at
+
+    def clean_assigned_technician(self):
+        technician = self.cleaned_data.get("assigned_technician")
+        if technician:
+            from .permissions import technicians_eligible_for_facility
+
+            if not technicians_eligible_for_facility(
+                self.maintenance_request.facility
+            ).filter(pk=technician.pk).exists():
+                raise ValidationError(
+                    "The selected user is not an eligible Technician for this Facility."
+                )
+        return technician
 
 
 class WorkOrderAssignmentForm(BootstrapFormMixin, forms.Form):
@@ -264,7 +328,8 @@ class WorkOrderResolutionForm(BootstrapFormMixin, forms.Form):
 
 
 class WorkOrderVerificationForm(BootstrapFormMixin, forms.Form):
-    outcome = forms.ChoiceField(choices=WorkOrderVerification.Outcome.choices)
+    attempt_id = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    outcome = forms.ChoiceField(choices=((WorkOrderVerification.Outcome.FIXED, "Confirm Fixed"), (WorkOrderVerification.Outcome.NOT_FIXED, "Still Not Fixed")), widget=forms.RadioSelect)
     comment = forms.CharField(
         label="Feedback",
         required=False,

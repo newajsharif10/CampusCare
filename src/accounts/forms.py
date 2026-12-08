@@ -93,14 +93,7 @@ class ResponsibilityAssignmentUpdateForm(BootstrapModelForm):
 
 
 class CampusCareAuthenticationForm(AuthenticationForm):
-    """Credentials remain authoritative; workspace selection is visual context only."""
-
-    selected_workspace = forms.ChoiceField(
-        choices=User.SoftwareRole.choices,
-        required=False,
-        widget=forms.RadioSelect,
-        label="CampusCare workspace",
-    )
+    """Standard credentials authentication form styled with Bootstrap."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

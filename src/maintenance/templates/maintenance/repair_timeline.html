@@ -1,0 +1,10 @@
+<section class="record-section" id="timeline">
+            <h2 class="h5">Repair timeline</h2>
+            <ol class="repair-timeline">
+                {% for when, action, actor, note in timeline %}
+                    <li><strong>{{ action }}</strong> · {{ actor.get_full_name|default:actor.username }}
+                        <small>{{ when|date:"j M Y, H:i T" }}</small>{% if note %}<p>{{ note }}</p>{% endif %}
+                    </li>
+                {% endfor %}
+            </ol>
+        </section>

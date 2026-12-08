@@ -1,0 +1,7 @@
+<div class="status-summary">
+    <div>{% if state.exception != "Rejected" %}<span class="badge text-bg-{{ state.tone }}">{{ state.label }}</span>{% endif %}
+    {% if state.exception %}<span class="badge text-bg-{{ state.tone }}">{{ state.exception }}</span>{% endif %}
+    {% if order.is_overdue %}<span class="badge text-bg-danger">Overdue</span>{% endif %}</div>
+    <small>{{ state.actor }} · {{ state.hint }}</small>
+    {% if order.is_overdue %}<small class="deadline-note">Due {{ order.due_at|date:"j M Y, H:i" }} · {{ order.due_at|timesince }} past due</small>{% endif %}
+</div>

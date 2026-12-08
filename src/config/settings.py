@@ -87,6 +87,12 @@ DATABASES = {
     }
 }
 
+DATABASE_ROUTERS = ["config.database_routing.SelectedDatabaseRouter"]
+CAMPUSCARE_DEMO_DB_NAME = os.environ.get("CAMPUSCARE_DEMO_DB_NAME", "").strip()
+if CAMPUSCARE_DEMO_DB_NAME:
+    DATABASES["demo"] = {**DATABASES["default"], "NAME": CAMPUSCARE_DEMO_DB_NAME}
+
+
 AUTH_PASSWORD_VALIDATORS = [
     {
         "NAME": (

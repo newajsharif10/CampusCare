@@ -1,72 +1,18 @@
 {% extends "base.html" %}
-
-{% block title %}Responsibility profile · CampusCare{% endblock %}
-
+{% block title %}My profile · CampusCare{% endblock %}
 {% block content %}
-<header class="page-header">
-    <div>
-        <div class="page-header__eyebrow">Responsibility-based profile</div>
-        <h1>
-            {% if user.get_full_name %}{{ user.get_full_name }}{% else %}{{ user.username }}{% endif %}
-        </h1>
-        <p class="text-body-secondary mb-0">{{ user.get_software_role_display }}</p>
-    </div>
-    <span class="badge {% if user.is_active %}text-bg-success{% else %}text-bg-secondary{% endif %}">
-        {% if user.is_active %}Active account{% else %}Inactive account{% endif %}
-    </span>
-</header>
-
-
-<div class="row g-4">
-    <div class="col-lg-5">
-        <section class="card h-100">
-            <div class="card-body">
-                <h2 class="h5">Account</h2>
-                <dl class="row mb-0">
-                    <dt class="col-sm-4">Username</dt>
-                    <dd class="col-sm-8">{{ user.username }}</dd>
-                    <dt class="col-sm-4">Email</dt>
-                    <dd class="col-sm-8">{{ user.email|default:"Not provided" }}</dd>
-                    <dt class="col-sm-4">Software role</dt>
-                    <dd class="col-sm-8">{{ user.get_software_role_display }}</dd>
-                </dl>
-            </div>
-        </section>
-    </div>
-    <div class="col-lg-7">
-        <section class="card h-100">
-            <div class="card-body">
-                <h2 class="h5">Active responsibility assignments</h2>
-                <p class="small text-body-secondary">These assignments determine where you are authorized to perform CampusCare actions.</p>
-                {% if assignments %}
-                    <div class="list-group list-group-flush">
-                        {% for assignment in assignments %}
-                            <div class="list-group-item px-0">
-                                <div class="fw-semibold">{{ assignment.get_capacity_display }}</div>
-                                <div>{{ assignment.scope.name }}</div>
-                                <small class="text-body-secondary">
-                                    {{ assignment.scope.get_scope_type_display }} · Since {{ assignment.starts_at|date:"M j, Y" }}
-                                </small>
-                                <div class="mt-2">
-                                    <span class="small fw-semibold">Facilities covered:</span>
-                                    {% if assignment.scope.scope_type == "campus" %}
-                                        <span class="small">All authorized campus Facilities</span>
-                                    {% else %}
-                                        {% for binding in assignment.scope.facility_bindings.all %}
-                                            <span class="badge text-bg-primary">{{ binding.facility.name }}</span>
-                                        {% empty %}
-                                            <span class="small text-body-secondary">No direct Facility binding; access follows the named scope type.</span>
-                                        {% endfor %}
-                                    {% endif %}
-                                </div>
-                            </div>
-                        {% endfor %}
-                    </div>
-                {% else %}
-                    <div class="empty-state">No active responsibility assignment applies to this account. Requesters do not require an operational scope; operational roles should contact an Administrator.</div>
-                {% endif %}
-            </div>
-        </section>
-    </div>
-</div>
+<header class="page-header"><div><p class="page-header__eyebrow">My profile</p><h1>{{ user.get_full_name|default:user.username }}</h1></div>
+<span class="badge text-bg-success">{% if user.is_active %}Active account{% else %}Inactive account{% endif %}</span></header>
+<div class="profile-layout"><section class="record-section"><h2 class="h5">Account details</h2><dl class="profile-facts">
+<dt>Username</dt><dd>{{ user.username }}</dd>{% if user.email %}<dt>Email</dt><dd>{{ user.email }}</dd>{% endif %}
+<dt>Role</dt><dd>{{ user.role_label }}</dd></dl></section>
+<section class="record-section"><h2 class="h5">What you can do</h2>
+{% if user.software_role == "requester" %}<p>Report problems around campus, follow your issues and confirm completed repairs.</p>
+<p class="d-flex gap-2 flex-wrap"><a class="btn btn-primary" href="{% url 'maintenance:request-create' %}">Report an issue</a><a class="btn btn-outline-primary" href="{% url 'maintenance:request-list' %}">My issues</a></p>
+{% elif user.software_role == "administrator" %}<p>Manage campus locations, equipment, user accounts and staff coverage.</p><a href="{% url 'accounts:responsibility-list' %}">Manage staff assignments</a>
+{% else %}<p>{% if user.software_role == "maintenance_technician" %}Carry out assigned repairs, record your progress and send evidence for verification.{% else %}Review issues in your locations and assign eligible technicians.{% endif %}</p>
+<h3 class="h6">Assigned locations</h3>
+{% for assignment in assignments %}<p class="row-meta">{{ assignment.scope.name }}</p>{% endfor %}
+<ul>{% for location in profile_locations %}<li>{{ location.name }}</li>{% empty %}<li>Ask an administrator to set up your location coverage.</li>{% endfor %}</ul>{% endif %}
+<a class="profile-help" href="{% url 'help' %}">Help &amp; guide</a></section></div>
 {% endblock %}

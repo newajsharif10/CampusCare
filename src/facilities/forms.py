@@ -12,7 +12,11 @@ from .models import Asset, AssetCategory, Facility, FacilityScopeBinding
 class BootstrapModelForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        for field in self.fields.values():
+        labels = {"asset_code": "Equipment ID", "facility": "Location", "facility_type": "Location type",
+                  "parent": "Parent location", "category": "Equipment category", "status": "Condition"}
+        for name, field in self.fields.items():
+            if name in labels:
+                field.label = labels[name]
             if isinstance(field.widget, forms.CheckboxInput):
                 field.widget.attrs["class"] = "form-check-input"
             elif isinstance(field.widget, forms.Select):
@@ -44,6 +48,14 @@ class FacilityForm(BootstrapModelForm):
                     Q(is_active=True) | Q(pk=self.instance.parent_id)
                 ).exclude(pk=self.instance.pk)
         self.fields["parent"].queryset = parents.order_by("name")
+
+    def clean(self):
+        data = super().clean()
+        name = data.get("name")
+        # Locations in different buildings can legitimately share a room name.
+        if name and Facility.objects.filter(name__iexact=name, parent=data.get("parent")).exclude(pk=self.instance.pk).exists():
+            self.add_error("name", "A location with this name already exists under the same parent.")
+        return data
 
 
 class AssetCategoryForm(BootstrapModelForm):

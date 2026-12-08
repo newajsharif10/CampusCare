@@ -2,6 +2,9 @@
 .env
 .env.*
 !.env.example
+test_accounts.local.txt
+demo_accounts.v0.11.0.local.txt
+*.local.txt
 *.pem
 *.key
 

@@ -4,6 +4,7 @@ from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
 import tempfile
 
+from maintenance.test_images import VALID_PNG
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -58,7 +59,7 @@ class TechnicianWorkflowTestBase(WorkOrderTestBase):
     def valid_image(name="resolution.png"):
         return SimpleUploadedFile(
             name,
-            b"\x89PNG\r\n\x1a\n" + b"v0.6-resolution-evidence",
+            VALID_PNG,
             content_type="image/png",
         )
 
@@ -379,6 +380,27 @@ class HoldResumeAndWorkRecordTests(TechnicianWorkflowTestBase):
 
 
 class ResolutionAndEvidenceTests(TechnicianWorkflowTestBase):
+    def test_evidence_rolls_back_with_outer_transaction(self):
+        from pathlib import Path
+        order = self.started_work_order()
+        self.record_required_work_details(order)
+        with self.assertRaises(RuntimeError), transaction.atomic():
+            self.submit_valid_resolution(order)
+            raise RuntimeError("rollback outer transaction")
+        order.refresh_from_db()
+        self.assertEqual(order.status, WorkOrder.Status.IN_PROGRESS)
+        self.assertFalse(order.resolution_attempts.exists())
+        self.assertFalse(WorkOrderResolutionEvidence.objects.exists())
+        self.assertEqual(list(Path(settings.MEDIA_ROOT).rglob("*")), [])
+
+    def test_direct_resolution_rejects_damaged_image(self):
+        order = self.started_work_order()
+        self.record_required_work_details(order)
+        with self.assertRaises(ValidationError):
+            order.submit_resolution(self.technician, "Done", evidence_file=SimpleUploadedFile(
+                "invalid.png", VALID_PNG[:30], content_type="image/png"))
+        self.assertFalse(order.resolution_attempts.exists())
+
     def test_valid_resolution_requires_details_and_evidence_then_stops_pending(self):
         work_order = self.started_work_order()
         started_at = work_order.started_at
@@ -547,10 +569,10 @@ class ResolutionAndEvidenceTests(TechnicianWorkflowTestBase):
         self.submit_valid_resolution(work_order, "Ready for verification.")
         self.client.force_login(self.technician)
         response = self.client.get(work_order.get_absolute_url())
-        self.assertContains(response, "Technician execution is read-only")
+        self.assertContains(response, "Check the repair and record your decision.")
         self.assertNotContains(response, ">Start Work<")
         self.assertNotContains(response, ">Put On Hold<")
-        self.assertNotContains(response, ">Submit Resolution<")
+        self.assertNotContains(response, reverse("maintenance:work-order-resolution", args=[work_order.reference]))
         self.assertNotContains(response, "Fixed")
         self.assertNotContains(response, "Not Fixed")
         self.assertNotContains(response, ">Close<")
@@ -684,7 +706,7 @@ class TechnicianWorkflowConcurrencyTests(TransactionTestCase):
                 f"Concurrent resolution {marker}",
                 evidence_file=SimpleUploadedFile(
                     f"concurrent-{marker}.png",
-                    b"\x89PNG\r\n\x1a\nconcurrent-evidence",
+                    VALID_PNG,
                     content_type="image/png",
                 ),
             )
@@ -715,6 +737,7 @@ class TechnicianWorkflowConcurrencyTests(TransactionTestCase):
                 requester,
                 WorkOrderVerification.Outcome.FIXED,
                 f"Concurrent verification {marker}",
+                attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
             )
             return "accepted"
         except (IntegrityError, ValidationError):
@@ -729,7 +752,7 @@ class TechnicianWorkflowConcurrencyTests(TransactionTestCase):
             "Ready for concurrent verification",
             evidence_file=SimpleUploadedFile(
                 "concurrent-verification.png",
-                b"\x89PNG\r\n\x1a\nverification-evidence",
+                VALID_PNG,
                 content_type="image/png",
             ),
         )
@@ -739,6 +762,84 @@ class TechnicianWorkflowConcurrencyTests(TransactionTestCase):
         self.assertCountEqual(results, ["accepted", "rejected"])
         self.assertEqual(self.work_order.status, WorkOrder.Status.CLOSED)
         self.assertEqual(self.work_order.verifications.count(), 1)
+
+    def test_concurrent_closures_reconcile_one_asset(self):
+        from threading import Barrier
+        self.prepare_pending_resolution()
+        other_request = MaintenanceRequest.objects.create(
+            requester=self.requester, facility=self.facility, asset=self.asset,
+            category=self.maintenance_category, title="Another repair",
+            description="Independent repair on the same asset.",
+        )
+        other_request.approve(self.coordinator)
+        other = WorkOrder.objects.create(
+            maintenance_request=other_request, priority=WorkOrder.Priority.HIGH,
+            due_at=timezone.now() + timedelta(days=1), created_by=self.coordinator,
+        )
+        other.assign(self.technician, self.coordinator)
+        other.start_work(self.technician)
+        other.update_work_details(self.technician, diagnosis="Second fault", repair_action="Repaired second fault")
+        decisions = []
+        for order in (self.work_order, other):
+            attempt = order.submit_resolution(self.technician, "Completed repair",
+                evidence_file=SimpleUploadedFile("repair.png", VALID_PNG, content_type="image/png"))
+            decisions.append((order.pk, attempt.pk))
+        barrier = Barrier(2)
+        def close(decision):
+            try:
+                order = WorkOrder.objects.get(pk=decision[0])
+                actor = User.objects.get(pk=self.requester.pk)
+                barrier.wait(timeout=10)
+                order.verify_resolution(actor, "fixed", attempt_id=decision[1])
+            finally:
+                close_old_connections()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            list(executor.map(close, decisions))
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.status, Asset.Status.OPERATIONAL)
+        self.assertEqual(WorkOrder.objects.filter(status=WorkOrder.Status.CLOSED).count(), 2)
+
+    def test_concurrent_approval_creates_one_assignment(self):
+        from threading import Barrier
+        req = MaintenanceRequest.objects.create(
+            requester=self.requester, facility=self.facility, category=self.maintenance_category,
+            title="Concurrent approval", description="One assignment for two approvals.",
+        )
+        barrier = Barrier(2)
+        data = {"priority": WorkOrder.Priority.HIGH, "assigned_technician": self.technician.pk,
+                "due_at": timezone.localtime(timezone.now() + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")}
+        def approve(_):
+            try:
+                client = Client()
+                client.force_login(User.objects.get(pk=self.coordinator.pk))
+                barrier.wait(timeout=10)
+                return client.post(reverse("maintenance:request-approve-and-assign", args=[req.reference]), data).status_code
+            finally:
+                close_old_connections()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            self.assertEqual(list(executor.map(approve, range(2))), [302, 302])
+        order = WorkOrder.objects.get(maintenance_request=req)
+        self.assertEqual(order.events.filter(event_type="assigned").count(), 1)
+
+    def test_simultaneous_assetless_request_retry_creates_one_row(self):
+        from threading import Barrier
+        from uuid import uuid4
+        barrier = Barrier(2)
+        data = {"facility": self.facility.pk, "category": self.maintenance_category.pk,
+                "requester_urgency": "normal", "title": "Room repair",
+                "description": "Please repair the room.", "submission_key": str(uuid4())}
+        def submit(_):
+            try:
+                client = Client()
+                client.force_login(User.objects.get(pk=self.requester.pk))
+                barrier.wait(timeout=10)
+                return client.post(reverse("maintenance:request-create"), data).url
+            finally:
+                close_old_connections()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            redirects = list(executor.map(submit, range(2)))
+        self.assertEqual(redirects[0], redirects[1])
+        self.assertEqual(MaintenanceRequest.objects.filter(submission_key=data["submission_key"]).count(), 1)
 
     def complete_pm_concurrently(self, marker):
         close_old_connections()

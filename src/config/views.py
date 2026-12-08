@@ -31,3 +31,11 @@ def server_error(request):
 
 class HelpCenterView(LoginRequiredMixin, TemplateView):
     template_name = "help.html"
+
+    def get_context_data(self, **kwargs):
+        from maintenance.status_guide import STATES
+
+        context = super().get_context_data(**kwargs)
+        context["main_stages"] = [state for state in STATES.values() if not state.exception]
+        context["exceptions"] = {state.exception: state.hint for state in STATES.values() if state.exception}
+        return context

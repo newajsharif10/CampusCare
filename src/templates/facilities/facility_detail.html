@@ -5,9 +5,9 @@
 {% block content %}
 <header class="page-header">
     <div>
-        <div class="page-header__eyebrow">Facility {{ facility.code }}</div>
+        <div class="page-header__eyebrow">Location {{ facility.code }}</div>
         <h1>{{ facility.name }}</h1>
-        <p class="text-body-secondary mb-0">{{ facility.get_facility_type_display }}</p>
+        <p class="text-body-secondary mb-0">{{ facility.get_facility_type_display }} · {{ location_path }}</p>
     </div>
         <div class="d-flex gap-2">
             <a class="btn btn-outline-primary" href="{% url 'maintenance:facility-maintenance-history' facility.code %}">Maintenance History</a>
@@ -25,7 +25,7 @@
 <div class="row g-4">
     <div class="col-lg-6">
         <section class="card h-100"><div class="card-body">
-            <h2 class="h5">Facility information</h2>
+            <h2 class="h5">Location information</h2>
             <dl class="row mb-0">
                 <dt class="col-sm-4">Parent</dt><dd class="col-sm-8">{% if visible_parent %}<a href="{{ visible_parent.get_absolute_url }}">{{ visible_parent.name }}</a>{% else %}None visible{% endif %}</dd>
                 <dt class="col-sm-4">Status</dt><dd class="col-sm-8"><span class="badge {% if facility.is_active %}text-bg-success{% else %}text-bg-secondary{% endif %}">Record: {% if facility.is_active %}Active{% else %}Inactive{% endif %}</span></dd>
@@ -43,9 +43,9 @@
 </div>
 
 <section class="mt-4">
-    <h2 class="h4">Registered assets</h2>
+    <h2 class="h4">Registered equipment</h2>
     <div class="list-group">
-        {% for asset in assets %}<a class="list-group-item list-group-item-action" href="{{ asset.get_absolute_url }}"><strong>{{ asset.asset_code }}</strong> · {{ asset.name }} <span class="text-body-secondary">{{ asset.get_status_display }}</span></a>{% empty %}<div class="list-group-item text-body-secondary">No visible assets at this facility.</div>{% endfor %}
+        {% for asset in assets %}<a class="list-group-item list-group-item-action" href="{{ asset.get_absolute_url }}"><strong>{{ asset.asset_code }}</strong> · {{ asset.name }} <span class="text-body-secondary">{{ asset.get_status_display }}</span></a>{% empty %}<div class="list-group-item text-body-secondary">No visible equipment at this location.</div>{% endfor %}
     </div>
 </section>
 {% endblock %}

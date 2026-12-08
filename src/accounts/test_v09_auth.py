@@ -53,26 +53,36 @@ class AuthenticationExperienceTests(TestCase):
                 self.assertEqual(response.status_code, 200)
         self.assertEqual(User.objects.count(), 1)
 
-    def test_workspace_mismatch_never_changes_authenticated_role(self):
-        user = User.objects.create_user(
-            username="actual-requester",
-            password="Valid-Requester-Password-818!",
-            software_role=User.SoftwareRole.REQUESTER,
-        )
+    def test_login_page_renders_without_workspace_selector(self):
+        response = self.client.get(reverse("login"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "username")
+        self.assertContains(response, "password")
+        self.assertNotContains(response, "selected_workspace")
+        self.assertNotContains(response, "Workspace guide")
+        self.assertNotContains(response, "workspace-card")
 
-        response = self.client.post(
-            reverse("login"),
-            {
-                "username": user.username,
-                "password": "Valid-Requester-Password-818!",
-                "selected_workspace": User.SoftwareRole.ADMINISTRATOR,
-            },
-            follow=True,
+    def test_all_four_roles_can_log_in_with_standard_credentials(self):
+        roles = (
+            ("req-user", User.SoftwareRole.REQUESTER),
+            ("coord-user", User.SoftwareRole.FACILITY_COORDINATOR),
+            ("tech-user", User.SoftwareRole.MAINTENANCE_TECHNICIAN),
+            ("admin-user", User.SoftwareRole.ADMINISTRATOR),
         )
-
-        user.refresh_from_db()
-        self.assertEqual(user.software_role, User.SoftwareRole.REQUESTER)
-        self.assertContains(response, "belongs to the Requester workspace")
+        for username, role in roles:
+            with self.subTest(role=role):
+                user = User.objects.create_user(
+                    username=username,
+                    password="Valid-Password-123!",
+                    software_role=role,
+                )
+                client = Client()
+                response = client.post(
+                    reverse("login"),
+                    {"username": username, "password": "Valid-Password-123!"},
+                )
+                self.assertRedirects(response, reverse("dashboard"))
+                self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
 
     def test_invalid_credentials_do_not_reveal_account_role(self):
         User.objects.create_user(
@@ -80,19 +90,16 @@ class AuthenticationExperienceTests(TestCase):
             password="Correct-Coordinator-Password-117!",
             software_role=User.SoftwareRole.FACILITY_COORDINATOR,
         )
-        for workspace in User.SoftwareRole.values:
-            with self.subTest(workspace=workspace):
-                response = self.client.post(
-                    reverse("login"),
-                    {
-                        "username": "coordinator-account",
-                        "password": "wrong-password",
-                        "selected_workspace": workspace,
-                    },
-                )
-                self.assertEqual(response.status_code, 200)
-                self.assertContains(response, "username or password was not accepted")
-                self.assertNotContains(response, "Facility Coordinator workspace")
+        response = self.client.post(
+            reverse("login"),
+            {
+                "username": "coordinator-account",
+                "password": "wrong-password",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "username or password was not accepted")
+        self.assertNotContains(response, "Facility Coordinator")
 
 
 class AdministratorAccountAndResponsibilityTests(TestCase):
@@ -133,6 +140,14 @@ class AdministratorAccountAndResponsibilityTests(TestCase):
         user = User.objects.get(username="created-coordinator")
         self.assertEqual(user.software_role, User.SoftwareRole.FACILITY_COORDINATOR)
         self.assertTrue(user.check_password("Coordinator-Password-881!"))
+
+    def test_editing_requester_keeps_administrator_navigation(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("accounts:user-update", args=[self.requester.pk]))
+        self.assertEqual(response.context["user"], self.admin)
+        self.assertEqual(response.context["form"].instance, self.requester)
+        self.assertContains(response, reverse("accounts:user-list"))
+        self.assertNotContains(response, reverse("maintenance:request-create"))
 
     def test_non_administrator_cannot_access_operational_user_management(self):
         self.client.force_login(self.requester)

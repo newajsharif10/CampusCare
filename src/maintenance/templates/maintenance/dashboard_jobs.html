@@ -1,0 +1,8 @@
+{% load maintenance_status %}
+{% for job in jobs %}<div class="queue-row"><div><strong>{{ job.maintenance_request.title }}</strong><small class="row-meta">{{ job.maintenance_request.facility.name }}</small></div>
+{% status_summary job %}
+{% if mode == "verify" %}<a class="btn btn-sm btn-primary" href="{% url 'maintenance:work-order-verify' job.reference %}">Review repair</a>
+{% elif user.software_role == "maintenance_technician" %}
+<a class="btn btn-sm btn-outline-primary" href="{{ job.get_absolute_url }}">{% if mode != "jobs" %}View progress{% elif job.status == "assigned" %}Start work{% elif job.status == "on_hold" or job.status == "reopened" %}Resume work{% else %}Continue repair{% endif %}</a>
+{% else %}<a class="btn btn-sm btn-outline-primary" href="{{ job.maintenance_request.get_absolute_url }}">View issue</a>{% endif %}</div>
+{% empty %}<p class="queue-empty">{{ empty }}</p>{% endfor %}

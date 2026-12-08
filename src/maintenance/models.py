@@ -1,18 +1,20 @@
 """Maintenance Request records and their v0.4 review workflow."""
 
 import uuid
+from functools import wraps
 from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator, MinLengthValidator, RegexValidator
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.db.models import F, Q
 from django.db.models.functions import Lower
 from django.urls import reverse
 from django.utils import timezone
 
+from .evidence import evidence_file_field, retain_upload
 from accounts.models import User
 from facilities.models import Asset, Facility
 
@@ -21,6 +23,21 @@ category_code_validator = RegexValidator(
     regex=r"^[A-Za-z0-9][A-Za-z0-9._-]*$",
     message="Use letters, numbers, dots, hyphens, or underscores only.",
 )
+
+
+def locked_transition(method):
+    """Serialize callers on the persisted state, including direct service calls."""
+    @wraps(method)
+    def transition(self, *args, **kwargs):
+        if not self.pk:
+            raise ValidationError("Save the record before changing its state.")
+        alias = self._state.db
+        with transaction.atomic(using=alias):
+            locked = type(self).objects.using(alias).select_for_update().get(pk=self.pk)
+            result = method(locked, *args, **kwargs)
+            self.refresh_from_db()
+            return result
+    return transition
 
 
 class MaintenanceCategory(models.Model):
@@ -91,6 +108,7 @@ class MaintenanceRequest(models.Model):
         Status.APPROVED,
     )
 
+    submission_key = models.UUIDField(null=True, editable=False)
     reference = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
     requester = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -150,6 +168,7 @@ class MaintenanceRequest(models.Model):
             models.Index(fields=["facility", "status"]),
         ]
         constraints = [
+            models.UniqueConstraint(fields=("requester", "submission_key"), name="maintenance_request_submission_key"),
             models.CheckConstraint(
                 condition=Q(status__in=("submitted", "under_review", "approved", "rejected")),
                 name="maintenance_request_valid_status",
@@ -189,6 +208,10 @@ class MaintenanceRequest(models.Model):
             errors["asset"] = "The selected Asset does not belong to the selected Facility."
 
         if self._state.adding:
+            if self.requester_id and not User.objects.filter(
+                pk=self.requester_id, is_active=True, software_role=User.SoftwareRole.REQUESTER
+            ).exists():
+                errors["requester"] = "Submission requires an active Requester."
             if self.status != self.Status.SUBMITTED:
                 errors["status"] = "New requests must start in Submitted status."
             if self.facility_id and not self.facility.is_active:
@@ -236,6 +259,7 @@ class MaintenanceRequest(models.Model):
     def save(self, *args, **kwargs):
         if self.pk and not getattr(self, "_allow_status_transition", False):
             controlled_fields = (
+                "requester_id", "facility_id", "asset_id", "category_id", "reference", "submission_key",
                 "status",
                 "reviewed_by_id",
                 "review_started_at",
@@ -261,15 +285,13 @@ class MaintenanceRequest(models.Model):
         finally:
             self._allow_status_transition = False
 
-    @staticmethod
-    def _validate_reviewer(actor):
-        if (
-            not actor
-            or not actor.is_authenticated
-            or actor.software_role != User.SoftwareRole.FACILITY_COORDINATOR
-        ):
-            raise ValidationError("Only a Facility Coordinator may perform this action.")
+    def _validate_reviewer(self, actor):
+        from .permissions import can_review_maintenance_request
 
+        if not actor or not can_review_maintenance_request(actor, self):
+            raise ValidationError("Only an active, scoped Facility Coordinator may perform this action.")
+
+    @locked_transition
     def start_review(self, actor):
         self._validate_reviewer(actor)
         if self.status != self.Status.SUBMITTED:
@@ -282,10 +304,13 @@ class MaintenanceRequest(models.Model):
         self._allow_status_transition = True
         self.save()
 
+    @locked_transition
     def approve(self, actor):
         self._validate_reviewer(actor)
-        if self.status != self.Status.UNDER_REVIEW:
-            raise ValidationError("Only an Under Review request can be approved.")
+        if self.status not in (self.Status.SUBMITTED, self.Status.UNDER_REVIEW):
+            raise ValidationError("Only a Submitted or Under Review request can be approved.")
+        if not self.review_started_at:
+            self.review_started_at = timezone.now()
         self.status = self.Status.APPROVED
         self.reviewed_by = actor
         self.reviewed_at = timezone.now()
@@ -300,13 +325,16 @@ class MaintenanceRequest(models.Model):
             target_path=self.get_absolute_url(),
         )
 
+    @locked_transition
     def reject(self, actor, reason):
         self._validate_reviewer(actor)
         reason = (reason or "").strip()
-        if self.status != self.Status.UNDER_REVIEW:
-            raise ValidationError("Only an Under Review request can be rejected.")
+        if self.status not in (self.Status.SUBMITTED, self.Status.UNDER_REVIEW):
+            raise ValidationError("Only a Submitted or Under Review request can be rejected.")
         if not reason:
             raise ValidationError("A rejection reason is required.")
+        if not self.review_started_at:
+            self.review_started_at = timezone.now()
         self.status = self.Status.REJECTED
         self.reviewed_by = actor
         self.reviewed_at = timezone.now()
@@ -588,8 +616,8 @@ class WorkOrder(models.Model):
                 errors["due_at"] = "Due date and time must be in the future."
 
         if self._state.adding:
-            if self.status != self.Status.OPEN:
-                errors["status"] = "A new Work Order must start Open."
+            if self.status not in (self.Status.OPEN, self.Status.ASSIGNED):
+                errors["status"] = "A new Work Order must start Open or Assigned."
             if self.created_by_id and self.maintenance_request_id:
                 from .permissions import can_create_work_order
 
@@ -685,14 +713,21 @@ class WorkOrder(models.Model):
                 errors["assigned_technician"] = (
                     "Assigned user must be an active Maintenance Technician."
                 )
+            elif self.maintenance_request_id:
+                from .permissions import technician_is_eligible_for_work_order
 
-        if self.assigned_by_id and validating_new_assignment and (
-            self.assigned_by.software_role
-            != User.SoftwareRole.FACILITY_COORDINATOR
-        ):
-            errors["assigned_by"] = (
-                "Only a Facility Coordinator may assign a Technician."
-            )
+                if not technician_is_eligible_for_work_order(
+                    self.assigned_technician, self
+                ):
+                    errors["assigned_technician"] = (
+                        "The selected user is not an eligible Technician for this Facility."
+                    )
+
+        if self.assigned_by_id and validating_new_assignment and self.maintenance_request_id:
+            from .permissions import can_review_maintenance_request
+
+            if not can_review_maintenance_request(self.assigned_by, self.maintenance_request):
+                errors["assigned_by"] = "Assignment requires an active Coordinator responsible for this Facility."
 
         if errors:
             raise ValidationError(errors)
@@ -749,6 +784,7 @@ class WorkOrder(models.Model):
             self._allow_workflow_transition = False
             self._allow_work_details_update = False
 
+    @locked_transition
     def assign(self, technician, actor):
         from .permissions import (
             can_assign_work_order,
@@ -764,7 +800,7 @@ class WorkOrder(models.Model):
                 "The selected user is not an eligible Technician for this Facility."
             )
 
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(type(self), instance=self)):
             previous_status = self.status
             self.assigned_technician = technician
             self.assigned_by = actor
@@ -798,13 +834,14 @@ class WorkOrder(models.Model):
                 "Only the assigned, currently authorized Technician may perform this action."
             )
 
+    @locked_transition
     def start_work(self, actor):
         """Atomically acknowledge/start assigned work and its linked Asset."""
         self._validate_technician_actor(actor, self)
         if self.status != self.Status.ASSIGNED:
             raise ValidationError("Only an Assigned Work Order can be started.")
 
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(type(self), instance=self)):
             previous_status = self.status
             asset_id = self.maintenance_request.asset_id
             if asset_id:
@@ -830,6 +867,7 @@ class WorkOrder(models.Model):
                 occurred_at=self.started_at,
             )
 
+    @locked_transition
     def update_work_details(self, actor, *, diagnosis, repair_action, materials_used_note=""):
         self._validate_technician_actor(actor, self)
         if self.status != self.Status.IN_PROGRESS:
@@ -848,6 +886,7 @@ class WorkOrder(models.Model):
         self._allow_work_details_update = True
         self.save()
 
+    @locked_transition
     def place_on_hold(self, actor, reason):
         self._validate_technician_actor(actor, self)
         if self.status != self.Status.IN_PROGRESS:
@@ -855,7 +894,7 @@ class WorkOrder(models.Model):
         reason = (reason or "").strip()
         if not reason:
             raise ValidationError("A meaningful On Hold reason is required.")
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(type(self), instance=self)):
             previous_status = self.status
             self.status = self.Status.ON_HOLD
             self.hold_reason = reason
@@ -872,11 +911,12 @@ class WorkOrder(models.Model):
                 occurred_at=self.held_at,
             )
 
+    @locked_transition
     def resume_work(self, actor):
         self._validate_technician_actor(actor, self)
         if self.status != self.Status.ON_HOLD:
             raise ValidationError("Only On Hold work can be resumed.")
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(type(self), instance=self)):
             previous_status = self.status
             self.status = self.Status.IN_PROGRESS
             self._allow_workflow_transition = True
@@ -890,11 +930,12 @@ class WorkOrder(models.Model):
                 note="Work resumed after On Hold.",
             )
 
+    @locked_transition
     def resume_reopened_work(self, actor):
         self._validate_technician_actor(actor, self)
         if self.status != self.Status.REOPENED:
             raise ValidationError("Only Reopened work can return to In Progress.")
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(type(self), instance=self)):
             previous_status = self.status
             self.status = self.Status.IN_PROGRESS
             self._allow_workflow_transition = True
@@ -912,7 +953,7 @@ class WorkOrder(models.Model):
         """Create one immutable numbered attempt and transition atomically."""
         if not self.pk:
             raise ValidationError("Save the Work Order before submitting resolution.")
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(type(self), instance=self)):
             locked = (
                 type(self)
                 .objects.select_for_update(of=("self",))
@@ -947,7 +988,7 @@ class WorkOrder(models.Model):
                 or 0
             ) + 1
             submitted_at = timezone.now()
-            attempt = WorkOrderResolutionAttempt.objects.create(
+            attempt = WorkOrderResolutionAttempt(
                 work_order=locked,
                 attempt_number=next_number,
                 diagnosis_snapshot=locked.diagnosis,
@@ -957,6 +998,7 @@ class WorkOrder(models.Model):
                 submitted_by=actor,
                 submitted_at=submitted_at,
             )
+            attempt.save(from_transition=True)
             WorkOrderResolutionEvidence.objects.create(
                 resolution_attempt=attempt,
                 uploaded_by=actor,
@@ -992,11 +1034,11 @@ class WorkOrder(models.Model):
         self.refresh_from_db()
         return attempt
 
-    def verify_resolution(self, actor, outcome, comment=""):
+    def verify_resolution(self, actor, outcome, comment="", *, attempt_id):
         """Record the owning Requester's decision and derive final/reopen state."""
         if not self.pk:
             raise ValidationError("Save the Work Order before verification.")
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(type(self), instance=self)):
             locked = (
                 type(self)
                 .objects.select_for_update(of=("self",))
@@ -1018,7 +1060,9 @@ class WorkOrder(models.Model):
                 .order_by("-attempt_number")
                 .first()
             )
-            if not attempt or WorkOrderVerification.objects.filter(
+            if not attempt or attempt.pk != attempt_id:
+                raise ValidationError("This repair attempt is no longer current. Review the latest evidence.")
+            if WorkOrderVerification.objects.filter(
                 resolution_attempt=attempt
             ).exists():
                 raise ValidationError("No unverified resolution attempt is pending.")
@@ -1027,6 +1071,7 @@ class WorkOrder(models.Model):
                 or not actor.is_authenticated
                 or not actor.is_active
                 or actor.software_role != User.SoftwareRole.REQUESTER
+                or not User.objects.filter(pk=actor.pk, is_active=True, software_role=User.SoftwareRole.REQUESTER).exists()
                 or actor.pk != locked.maintenance_request.requester_id
             ):
                 raise ValidationError(
@@ -1046,7 +1091,7 @@ class WorkOrder(models.Model):
             if outcome == WorkOrderVerification.Outcome.NOT_FIXED and not comment:
                 raise ValidationError("Meaningful feedback is required for Not Fixed.")
 
-            verification = WorkOrderVerification.objects.create(
+            verification = WorkOrderVerification(
                 work_order=locked,
                 resolution_attempt=attempt,
                 verifier=actor,
@@ -1056,16 +1101,21 @@ class WorkOrder(models.Model):
                 verified_at=timezone.now(),
             )
 
+            verification.save(from_transition=True)
+
             asset_id = locked.maintenance_request.asset_id
             if outcome == WorkOrderVerification.Outcome.FIXED:
                 if asset_id:
                     asset = Asset.objects.select_for_update().get(pk=asset_id)
-                    if not asset.is_active or asset.status == Asset.Status.RETIRED:
-                        raise ValidationError(
-                            "The linked Asset cannot return to Operational."
+                    if asset.is_active and asset.status != Asset.Status.RETIRED:
+                        other_repairs = type(self).objects.filter(
+                            maintenance_request__asset_id=asset_id,
+                        ).exclude(pk=locked.pk).exclude(status__in=(self.Status.CLOSED, self.Status.OPEN))
+                        asset.status = (
+                            Asset.Status.UNDER_MAINTENANCE if other_repairs.exists()
+                            else Asset.Status.OPERATIONAL
                         )
-                    asset.status = Asset.Status.OPERATIONAL
-                    asset.save(update_fields=("status", "updated_at"))
+                        asset.save(update_fields=("status", "updated_at"))
                 locked.status = self.Status.CLOSED
             else:
                 if asset_id:
@@ -1245,7 +1295,9 @@ class WorkOrderResolutionAttempt(models.Model):
         if self.work_order_id and self.submitted_by_id:
             WorkOrder._validate_technician_actor(self.submitted_by, self.work_order)
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, from_transition=False, **kwargs):
+        if not from_transition:
+            raise ValidationError("Use the Work Order transition to record this decision or attempt.")
         if self.pk:
             raise ValidationError("Resolution attempts are immutable.")
         self.full_clean()
@@ -1352,7 +1404,9 @@ class WorkOrderVerification(models.Model):
         if errors:
             raise ValidationError(errors)
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, from_transition=False, **kwargs):
+        if not from_transition:
+            raise ValidationError("Use the Work Order transition to record this decision or attempt.")
         if self.pk:
             raise ValidationError("Verification records are immutable.")
         self.full_clean()
@@ -1400,8 +1454,11 @@ class WorkOrderMaintenanceNote(models.Model):
     def save(self, *args, **kwargs):
         if self.pk:
             raise ValidationError("Maintenance progress notes are append-only.")
-        self.full_clean()
-        return super().save(*args, **kwargs)
+        alias = router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=alias):
+            self.work_order = WorkOrder.objects.using(alias).select_for_update().get(pk=self.work_order_id)
+            self.full_clean()
+            return super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
         raise ValidationError("Maintenance progress notes are retained for accountability.")
@@ -1431,7 +1488,9 @@ class WorkOrderResolutionEvidence(models.Model):
         related_name="work_order_resolution_evidence",
         editable=False,
     )
-    file = models.FileField(
+    image_bytes = models.BinaryField(null=True, editable=False)
+    file = evidence_file_field(
+        "maintenance:work-order-evidence-view",
         upload_to=resolution_evidence_upload_to,
         validators=[
             FileExtensionValidator(
@@ -1462,6 +1521,7 @@ class WorkOrderResolutionEvidence(models.Model):
     def save(self, *args, **kwargs):
         if self.pk:
             raise ValidationError("Resolution evidence is retained for accountability.")
+        retain_upload(self)
         self.full_clean()
         return super().save(*args, **kwargs)
 
@@ -1591,7 +1651,7 @@ class PreventiveMaintenancePlan(models.Model):
     def complete(self, actor, note=""):
         if not self.pk:
             raise ValidationError("Save the PM plan before completion.")
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(type(self), instance=self)):
             locked = type(self).objects.select_for_update(of=("self",)).select_related(
                 "facility", "asset", "category", "assigned_technician"
             ).get(pk=self.pk)
@@ -1709,7 +1769,9 @@ class MaintenanceRequestAttachment(models.Model):
         on_delete=models.CASCADE,
         related_name="attachments",
     )
-    file = models.FileField(
+    image_bytes = models.BinaryField(null=True, editable=False)
+    file = evidence_file_field(
+        "maintenance:attachment-view",
         upload_to=request_evidence_upload_to,
         validators=[
             FileExtensionValidator(
@@ -1742,6 +1804,7 @@ class MaintenanceRequestAttachment(models.Model):
             )
 
     def save(self, *args, **kwargs):
+        retain_upload(self)
         self.full_clean()
         return super().save(*args, **kwargs)
 

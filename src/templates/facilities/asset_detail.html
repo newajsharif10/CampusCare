@@ -1,27 +1,99 @@
 {% extends "base.html" %}
+{% load maintenance_status %}
 
 {% block title %}{{ asset.asset_code }} · CampusCare{% endblock %}
 
 {% block content %}
 <header class="page-header">
-    <div><div class="page-header__eyebrow">Asset {{ asset.asset_code }}</div><h1>{{ asset.name }}</h1><p class="text-body-secondary mb-0">{{ asset.category.name }} · {{ asset.get_status_display }}</p></div>
-    <div class="d-flex gap-2"><a class="btn btn-outline-primary" href="{% url 'maintenance:asset-maintenance-history' asset.asset_code %}">Maintenance History</a>{% if can_manage %}<a class="btn btn-outline-primary" href="{% url 'facilities:asset-update' asset.asset_code %}">Edit</a><form method="post" action="{% url 'facilities:asset-toggle-active' asset.asset_code %}">{% csrf_token %}<button class="btn btn-outline-{% if asset.is_active %}danger{% else %}success{% endif %}" type="submit">{% if asset.is_active %}Deactivate{% else %}Activate{% endif %}</button></form>{% endif %}</div>
+    <div>
+        <div class="page-header__eyebrow">Equipment {{ asset.asset_code }}</div>
+        <h1>{{ asset.name|equipment_name }}</h1>
+        <p class="text-body-secondary mb-0">
+            {{ asset.category.name }} ·
+            <span class="badge {% if asset.status == 'operational' %}text-bg-success{% elif asset.status == 'under_maintenance' %}text-bg-warning{% elif asset.status == 'retired' %}text-bg-dark{% else %}text-bg-secondary{% endif %}">
+                {{ asset.get_status_display }}
+            </span>
+        </p>
+    </div>
+    <div class="d-flex gap-2">
+        <a class="btn btn-outline-primary" href="{% url 'maintenance:asset-maintenance-history' asset.asset_code %}">Maintenance History</a>
+        {% if can_manage %}
+            <a class="btn btn-outline-primary" href="{% url 'facilities:asset-update' asset.asset_code %}">Edit</a>
+            <form method="post" action="{% url 'facilities:asset-toggle-active' asset.asset_code %}">
+                {% csrf_token %}
+                <button class="btn btn-outline-{% if asset.is_active %}danger{% else %}success{% endif %}" type="submit">
+                    {% if asset.is_active %}Deactivate{% else %}Activate{% endif %}
+                </button>
+            </form>
+        {% endif %}
+    </div>
 </header>
 
+<section class="record-section">
+    <h2 class="h5">Equipment details</h2>
+    <dl class="row mb-0">
+        <dt class="col-sm-3">Location</dt>
+        <dd class="col-sm-9"><a href="{{ asset.facility.get_absolute_url }}">{{ location_path }}</a></dd>
 
-<section class="record-section"><dl class="row mb-0">
-    <dt class="col-sm-3">Facility</dt><dd class="col-sm-9"><a href="{{ asset.facility.get_absolute_url }}">{{ asset.facility.name }}</a></dd>
-    <dt class="col-sm-3">Category</dt><dd class="col-sm-9">{{ asset.category.name }}</dd>
-    <dt class="col-sm-3">Status</dt><dd class="col-sm-9"><span class="badge text-bg-secondary">{{ asset.get_status_display }}</span></dd>
-    <dt class="col-sm-3">Record state</dt><dd class="col-sm-9">{% if asset.is_active %}Active{% else %}Inactive / retained{% endif %}</dd>
-    {% if show_internal %}
-        <dt class="col-sm-3">Manufacturer</dt><dd class="col-sm-9">{{ asset.manufacturer|default:"Not provided" }}</dd>
-        <dt class="col-sm-3">Model</dt><dd class="col-sm-9">{{ asset.model_number|default:"Not provided" }}</dd>
-        <dt class="col-sm-3">Serial number</dt><dd class="col-sm-9">{{ asset.serial_number|default:"Not provided" }}</dd>
-        <dt class="col-sm-3">Installed</dt><dd class="col-sm-9">{{ asset.installed_on|default:"Not provided" }}</dd>
+        <dt class="col-sm-3">Category</dt>
+        <dd class="col-sm-9">{{ asset.category.name }}</dd>
+
+        <dt class="col-sm-3">Current Condition</dt>
+        <dd class="col-sm-9">
+            <span class="badge {% if asset.status == 'operational' %}text-bg-success{% elif asset.status == 'under_maintenance' %}text-bg-warning{% elif asset.status == 'retired' %}text-bg-dark{% else %}text-bg-secondary{% endif %}">
+                {{ asset.get_status_display }}
+            </span>
+        </dd>
+
+        <dt class="col-sm-3">Record state</dt>
+        <dd class="col-sm-9">{% if asset.is_active %}Active{% else %}Inactive / retained{% endif %}</dd>
+
+        {% if show_internal %}
+            <dt class="col-sm-3">Manufacturer</dt>
+            <dd class="col-sm-9">{{ asset.manufacturer|default:"Not provided" }}</dd>
+
+            <dt class="col-sm-3">Model</dt>
+            <dd class="col-sm-9">{{ asset.model_number|default:"Not provided" }}</dd>
+
+            <dt class="col-sm-3">Serial number</dt>
+            <dd class="col-sm-9">{{ asset.serial_number|default:"Not provided" }}</dd>
+
+            <dt class="col-sm-3">Installed</dt>
+            <dd class="col-sm-9">{{ asset.installed_on|default:"Not provided" }}</dd>
+        {% endif %}
+    </dl>
+    {% if asset.description %}<p class="mt-3 mb-0">{{ asset.description }}</p>{% endif %}
+</section>
+
+<section class="record-section">
+    <h2 class="h5">Current maintenance</h2>
+    {% if current_work_orders %}
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Repair</th>
+                    <th>Issue</th>
+                    <th>Status</th>
+                    <th>Technician</th>
+                    <th>Due</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for work_order in current_work_orders %}
+                <tr>
+                    <td><a href="{% url 'maintenance:work-order-history' work_order.reference %}">WO-{{ work_order.reference }}</a></td>
+                    <td>{{ work_order.maintenance_request.title }}</td>
+                    <td>{% status_summary work_order %}</td>
+                    <td>{{ work_order.assigned_technician.username|default:"Unassigned" }}</td>
+                    <td>{{ work_order.due_at|date:"Y-m-d H:i T" }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="text-body-secondary mb-0">No authorized open maintenance is recorded for this Equipment.</p>
     {% endif %}
-</dl>{% if asset.description %}<p class="mt-3 mb-0">{{ asset.description }}</p>{% endif %}</section>
-
-<section class="record-section qr-section"><div class="row align-items-center"><div class="col-sm-3 text-center"><img class="qr-image" src="{{ qr_image_url }}" alt="QR code for Asset {{ asset.asset_code }}"></div><div class="col-sm-9"><h2 class="h5">QR identification</h2><p class="text-body-secondary">Scan to open this Asset page with normal CampusCare authorization.</p><a class="btn btn-sm btn-outline-secondary" href="{{ qr_image_url }}?download=1">Download QR</a></div></div></section>
-{% if recurring_fault %}<section class="record-section"><h2 class="h5">Recurring-fault review</h2>{% if recurring_fault.candidate %}<div class="alert alert-warning mb-0"><strong>Review candidate.</strong> {{ recurring_fault.incident_count }} qualifying corrective Work Orders in {{ recurring_fault.window_days }} days. No Asset or workflow state changed.</div>{% else %}<p class="text-body-secondary mb-0">{{ recurring_fault.incident_count }} qualifying Work Order{{ recurring_fault.incident_count|pluralize }} in {{ recurring_fault.window_days }} days; below the review threshold of {{ recurring_fault.threshold }}.</p>{% endif %}</section>{% endif %}
+</section>
 {% endblock %}

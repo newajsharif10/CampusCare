@@ -1,13 +1,14 @@
 {% extends "base.html" %}
+{% load maintenance_status %}
 
-{% block title %}Maintenance Requests | CampusCare{% endblock %}
+{% block title %}Issues | CampusCare{% endblock %}
 
 {% block content %}
 <header class="page-header">
     <div>
         <div class="page-header__eyebrow">Issue tracking</div>
-        <h1>Maintenance Requests</h1>
-        <p class="text-body-secondary mb-0">Reported issues awaiting or completing coordinator review.</p>
+        <h1>{% if can_submit %}My issues{% else %}Issues{% endif %}</h1>
+        <p class="text-body-secondary mb-0">Track issues from first report through verified repair.</p>
     </div>
     {% if can_submit %}
         <a class="btn btn-primary" href="{% url 'maintenance:request-create' %}">Report an issue</a>
@@ -31,9 +32,9 @@
             </select>
         </div>
         <div class="col-md-4 col-lg-2">
-            <label class="form-label" for="id_facility">Facility</label>
+            <label class="form-label" for="id_facility">Location</label>
             <select class="form-select" id="id_facility" name="facility">
-                <option value="">All facilities</option>
+                <option value="">All locations</option>
                 {% for facility in facility_options %}
                     <option value="{{ facility.code }}" {% if request.GET.facility == facility.code %}selected{% endif %}>{{ facility }}</option>
                 {% endfor %}
@@ -64,9 +65,9 @@
         <table class="table table-hover align-middle mb-0">
             <thead>
                 <tr>
-                    <th>Reference</th>
+
                     <th>Issue</th>
-                    <th>Facility</th>
+                    <th>Location</th>
                     <th>Status</th>
                     {% if show_requester %}<th>Requester</th>{% endif %}
                     <th>Submitted</th>
@@ -75,10 +76,9 @@
             <tbody>
                 {% for item in maintenance_requests %}
                     <tr>
-                        <td><a href="{{ item.get_absolute_url }}">MR-{{ item.reference }}</a></td>
-                        <td>{{ item.title }}</td>
+                        <td><a href="{{ item.get_absolute_url }}"><strong>{{ item.title }}</strong></a><small class="row-meta">MR-{{ item.reference|stringformat:"s"|slice:":8" }}</small></td>
                         <td>{{ item.facility.name }}</td>
-                        <td><span class="badge text-bg-secondary">{{ item.get_status_display }}</span></td>
+                        <td>{% status_summary item %}</td>
                         {% if show_requester %}<td>{{ item.requester.username }}</td>{% endif %}
                         <td>{{ item.submitted_at|date:"Y-m-d H:i" }}</td>
                     </tr>
@@ -90,7 +90,7 @@
     </div>
 </div>
 {% if is_paginated %}
-    <nav class="mt-4" aria-label="Maintenance Request pages">
+    <nav class="mt-4" aria-label="Issue pages">
         <ul class="pagination justify-content-center">
             {% if page_obj.has_previous %}
                 <li class="page-item"><a class="page-link" href="?page={{ page_obj.previous_page_number }}&q={{ request.GET.q|urlencode }}&status={{ request.GET.status|urlencode }}&facility={{ request.GET.facility|urlencode }}&category={{ request.GET.category|urlencode }}&submitted_on={{ request.GET.submitted_on|urlencode }}">Previous</a></li>

@@ -14,7 +14,7 @@ from django.utils import timezone
 from accounts.models import ResponsibilityAssignment, ResponsibilityScope, User
 from facilities.models import Facility, FacilityScopeBinding
 
-from .models import MaintenanceRequest, WorkOrder
+from .models import MaintenanceRequest, WorkOrder, WorkOrderEvent
 from .permissions import (
     technicians_eligible_for_work_order,
     work_orders_visible_to,
@@ -431,11 +431,11 @@ class WorkOrderCreationViewTests(WorkOrderTestBase):
         maintenance_request = self.approve_request()
         self.client.force_login(self.coordinator)
         response = self.client.get(maintenance_request.get_absolute_url())
-        self.assertContains(response, "Create Work Order")
+        self.assertContains(response, reverse("maintenance:work-order-create", args=[maintenance_request.reference]))
         work_order = self.create_work_order(maintenance_request)
         response = self.client.get(maintenance_request.get_absolute_url())
-        self.assertContains(response, f"WO-{work_order.reference}")
-        self.assertNotContains(response, ">Create Work Order<")
+        self.assertContains(response, work_order.get_absolute_url())
+        self.assertNotContains(response, reverse("maintenance:work-order-create", args=[maintenance_request.reference]))
 
 
 class TechnicianEligibilityAndAssignmentTests(WorkOrderTestBase):
@@ -616,6 +616,21 @@ class TechnicianEligibilityAndAssignmentTests(WorkOrderTestBase):
 
 
 class WorkOrderRoleVisibilityAndRegressionTests(WorkOrderTestBase):
+    def test_displayed_references_find_the_correct_authorized_record(self):
+        order = self.create_work_order()
+        other = self.create_work_order()
+        self.client.force_login(self.coordinator)
+        report = order.maintenance_request
+        for route, query, expected, excluded in (
+            ("maintenance:request-list", f"MR-{str(report.reference)[:8]}", report, other.maintenance_request),
+            ("maintenance:work-order-list", f"WO-{str(order.reference)[:8]}", order, other),
+            ("maintenance:work-order-list", f"mr-{report.reference}", order, other),
+        ):
+            with self.subTest(route=route, query=query):
+                response = self.client.get(reverse(route), {"q": query})
+                self.assertContains(response, expected.get_absolute_url())
+                self.assertNotContains(response, excluded.get_absolute_url())
+
     def test_technician_sees_only_own_current_scope_assigned_work(self):
         own = self.create_work_order()
         own.assign(self.technician, self.coordinator)
@@ -726,6 +741,158 @@ class WorkOrderRoleVisibilityAndRegressionTests(WorkOrderTestBase):
         self.assertTrue(self.technician.check_password("test-password"))
 
 
+class UnifiedApproveAndAssignTests(WorkOrderTestBase):
+    def test_direct_review_rechecks_facility_and_active_account(self):
+        request = self.make_request()
+        with self.assertRaises(ValidationError):
+            request.approve(self.other_coordinator)
+        User.objects.filter(pk=self.coordinator.pk).update(is_active=False)
+        with self.assertRaises(ValidationError):
+            request.start_review(self.coordinator)
+        request.refresh_from_db()
+        self.assertEqual(request.status, MaintenanceRequest.Status.SUBMITTED)
+
+    def setUp(self):
+        super().setUp()
+        self.coordinator_client = Client()
+        self.coordinator_client.login(
+            username=self.coordinator.username, password="test-password"
+        )
+        self.technician_client = Client()
+        self.technician_client.login(
+            username=self.technician.username, password="test-password"
+        )
+        self.requester_client = Client()
+        self.requester_client.login(
+            username=self.requester.username, password="test-password"
+        )
+
+    def test_approve_and_assign_success(self):
+        mr = self.make_request(title="Faulty switch in Room 101")
+        due_at = (timezone.now() + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+        url = reverse("maintenance:request-approve-and-assign", kwargs={"reference": mr.reference})
+        response = self.coordinator_client.post(
+            url,
+            {
+                "priority": "high",
+                "due_at": due_at,
+                "assigned_technician": self.technician.pk,
+            },
+        )
+        mr.refresh_from_db()
+        work_order = WorkOrder.objects.filter(maintenance_request=mr).first()
+        self.assertIsNotNone(work_order)
+        self.assertRedirects(response, work_order.get_absolute_url())
+        self.assertEqual(mr.status, MaintenanceRequest.Status.APPROVED)
+        self.assertEqual(mr.reviewed_by, self.coordinator)
+        self.assertEqual(work_order.status, WorkOrder.Status.ASSIGNED)
+        self.assertEqual(work_order.priority, "high")
+        self.assertEqual(work_order.assigned_technician, self.technician)
+        self.assertEqual(work_order.assigned_by, self.coordinator)
+        self.assertIsNotNone(work_order.assigned_at)
+        self.assertTrue(
+            work_order.events.filter(event_type=WorkOrderEvent.EventType.ASSIGNED).exists()
+        )
+
+    def test_approve_and_assign_past_due_date_rejected(self):
+        mr = self.make_request(title="Faulty wiring")
+        due_at = (timezone.now() - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+        url = reverse("maintenance:request-approve-and-assign", kwargs={"reference": mr.reference})
+        response = self.coordinator_client.post(
+            url,
+            {
+                "priority": "medium",
+                "due_at": due_at,
+                "assigned_technician": self.technician.pk,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFormError(
+            response.context["approve_assign_form"],
+            "due_at",
+            "Due date and time must be in the future.",
+        )
+        mr.refresh_from_db()
+        self.assertEqual(mr.status, MaintenanceRequest.Status.SUBMITTED)
+        self.assertFalse(WorkOrder.objects.filter(maintenance_request=mr).exists())
+
+    def test_approve_and_assign_ineligible_technician_rejected(self):
+        mr = self.make_request(title="Broken door lock")
+        due_at = (timezone.now() + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+        url = reverse("maintenance:request-approve-and-assign", kwargs={"reference": mr.reference})
+        response = self.coordinator_client.post(
+            url,
+            {
+                "priority": "low",
+                "due_at": due_at,
+                "assigned_technician": self.other_technician.pk,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        mr.refresh_from_db()
+        self.assertEqual(mr.status, MaintenanceRequest.Status.SUBMITTED)
+        self.assertFalse(WorkOrder.objects.filter(maintenance_request=mr).exists())
+
+    def test_approve_and_assign_duplicate_prevented(self):
+        mr = self.make_request(title="Flickering lights")
+        due_at = (timezone.now() + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+        url = reverse("maintenance:request-approve-and-assign", kwargs={"reference": mr.reference})
+        self.coordinator_client.post(
+            url,
+            {
+                "priority": "low",
+                "due_at": due_at,
+                "assigned_technician": self.technician.pk,
+            },
+        )
+        self.assertEqual(WorkOrder.objects.filter(maintenance_request=mr).count(), 1)
+        response = self.coordinator_client.post(
+            url,
+            {
+                "priority": "high",
+                "due_at": due_at,
+                "assigned_technician": self.second_technician.pk,
+            },
+        )
+        self.assertEqual(WorkOrder.objects.filter(maintenance_request=mr).count(), 1)
+
+    def test_approve_and_assign_unauthorized_roles_forbidden(self):
+        mr = self.make_request(title="Water leakage")
+        due_at = (timezone.now() + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+        url = reverse("maintenance:request-approve-and-assign", kwargs={"reference": mr.reference})
+        resp = self.technician_client.post(
+            url,
+            {
+                "priority": "low",
+                "due_at": due_at,
+                "assigned_technician": self.technician.pk,
+            },
+        )
+        self.assertEqual(resp.status_code, 403)
+        resp = self.requester_client.post(
+            url,
+            {
+                "priority": "low",
+                "due_at": due_at,
+                "assigned_technician": self.technician.pk,
+            },
+        )
+        self.assertEqual(resp.status_code, 403)
+
+    def test_request_detail_shows_approve_and_assign_form_for_coordinator(self):
+        mr = self.make_request(title="Window handle broken")
+        detail_url = reverse("maintenance:request-detail", kwargs={"reference": mr.reference})
+        resp = self.coordinator_client.get(detail_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("approve_assign_form", resp.context)
+        self.assertContains(resp, "Approve & Assign Technician")
+        t_resp = self.technician_client.get(detail_url)
+        self.assertEqual(t_resp.status_code, 403)
+        r_resp = self.requester_client.get(detail_url)
+        self.assertEqual(r_resp.status_code, 200)
+        self.assertNotIn("approve_assign_form", r_resp.context)
+
+
 class WindowsLauncherTests(TestCase):
     def test_launcher_has_required_safe_src_based_commands(self):
         launcher = Path(settings.REPOSITORY_ROOT) / "run_campuscare.bat"
@@ -749,6 +916,29 @@ class WindowsLauncherTests(TestCase):
 
     def test_launcher_contains_no_secret_values_or_sqlite_fallback(self):
         launcher = Path(settings.REPOSITORY_ROOT) / "run_campuscare.bat"
+        content = launcher.read_text(encoding="utf-8").lower()
+        self.assertNotIn("secret_key=", content)
+        self.assertNotIn("database_password=", content)
+        self.assertNotIn("sqlite", content)
+
+    def test_demo_launcher_has_required_safe_commands(self):
+        launcher = Path(settings.REPOSITORY_ROOT) / "run_campuscare_demo.bat"
+        self.assertTrue(launcher.exists())
+        content = launcher.read_text(encoding="utf-8")
+        self.assertIn('cd /d "%PROJECT_ROOT%"', content)
+        self.assertIn('if not exist "%PYTHON_EXE%"', content)
+        self.assertIn('if not exist "%MANAGE_PY%"', content)
+        self.assertIn('check --settings=config.demo_settings', content)
+        self.assertIn('runserver 127.0.0.1:8000 --settings=config.demo_settings', content)
+        self.assertIn('start "" "http://127.0.0.1:%CAMPUSCARE_PORT%/"', content)
+        self.assertNotIn("migrate", content.lower())
+        self.assertNotIn("makemigrations", content.lower())
+        self.assertNotIn("flush", content.lower())
+        self.assertNotIn("reset", content.lower())
+        self.assertNotIn("seed", content.lower())
+
+    def test_demo_launcher_contains_no_secret_values_or_sqlite_fallback(self):
+        launcher = Path(settings.REPOSITORY_ROOT) / "run_campuscare_demo.bat"
         content = launcher.read_text(encoding="utf-8").lower()
         self.assertNotIn("secret_key=", content)
         self.assertNotIn("database_password=", content)

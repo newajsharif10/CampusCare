@@ -1,12 +1,10 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}{% if active_tab == "register" %}Create account{% else %}Sign in{% endif %} | CampusCare{% endblock %}
 {% block content %}
-<div class="auth-shell">
+<div class="auth-shell auth-layout">
+    <aside class="auth-intro"><p class="page-header__eyebrow">RUET campus maintenance</p><h2>{% if active_tab == "register" %}Report your first campus issue.{% else %}Welcome back.{% endif %}</h2><p>{% if active_tab == "register" %}A requester account lets you report a problem and check the repair.{% else %}Sign in to see your issues, repairs and next actions.{% endif %}</p></aside>
     <section class="card auth-card">
-        <header class="auth-card__header">
-            <div class="auth-card__brand"><span class="brand-mark" aria-hidden="true">C</span><span>CampusCare</span></div>
-            <p>Facility maintenance and accountability</p>
-        </header>
         <div class="auth-card__body">
             <nav class="auth-tabs" aria-label="Authentication options">
                 <a class="{% if active_tab != 'register' %}active{% endif %}" {% if active_tab != 'register' %}aria-current="page"{% endif %} href="{% url 'login' %}">Sign in</a>
@@ -28,26 +26,20 @@
                         </div>
                         {% endfor %}
                     </div>
+                    <label class="password-toggle"><input type="checkbox" data-show-password> Show passwords</label>
                     <button class="btn btn-primary w-100 mt-4" type="submit">Create requester account</button>
                 </form>
             {% else %}
                 <h1 class="auth-heading">Sign in to CampusCare</h1>
-                <p class="auth-subtitle">Choose your expected workspace, then enter your account details.</p>
+                <p class="auth-subtitle">Enter your username and password to access your account.</p>
                 {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">The username or password was not accepted. Please try again.</div>{% endif %}
                 {% if next and user.is_authenticated %}<div class="alert alert-warning" role="alert">Your account cannot access that page.</div>{% endif %}
                 <form method="post" novalidate>{% csrf_token %}<input type="hidden" name="next" value="{{ next }}">
-                    <fieldset><legend class="form-label mb-2">Continue as <span class="fw-normal text-body-secondary">(visual context only)</span></legend>
-                        <div class="workspace-grid">
-                            <div class="workspace-option"><input id="workspace-requester" name="selected_workspace" value="requester" type="radio" {% if form.selected_workspace.value == 'requester' or not form.selected_workspace.value %}checked{% endif %}><label class="workspace-card" for="workspace-requester"><strong>Requester</strong><small>Report and track issues</small></label></div>
-                            <div class="workspace-option"><input id="workspace-coordinator" name="selected_workspace" value="facility_coordinator" type="radio" {% if form.selected_workspace.value == 'facility_coordinator' %}checked{% endif %}><label class="workspace-card" for="workspace-coordinator"><strong>Coordinator</strong><small>Review and assign work</small></label></div>
-                            <div class="workspace-option"><input id="workspace-technician" name="selected_workspace" value="maintenance_technician" type="radio" {% if form.selected_workspace.value == 'maintenance_technician' %}checked{% endif %}><label class="workspace-card" for="workspace-technician"><strong>Technician</strong><small>Perform assigned work</small></label></div>
-                            <div class="workspace-option"><input id="workspace-administrator" name="selected_workspace" value="administrator" type="radio" {% if form.selected_workspace.value == 'administrator' %}checked{% endif %}><label class="workspace-card" for="workspace-administrator"><strong>Administrator</strong><small>Manage campus operations</small></label></div>
-                        </div>
-                    </fieldset>
                     <div class="auth-fields">
-                        <div class="mb-3"><label class="form-label" for="{{ form.username.id_for_label }}">Username</label>{{ form.username }}</div>
-                        <div class="mb-3"><label class="form-label" for="{{ form.password.id_for_label }}">Password</label>{{ form.password }}</div>
+                        <div class="mb-3"><label class="form-label" for="{{ form.username.id_for_label }}">Username</label>{{ form.username }}{{ form.username.errors }}</div>
+                        <div class="mb-3"><label class="form-label" for="{{ form.password.id_for_label }}">Password</label>{{ form.password }}{{ form.password.errors }}</div>
                     </div>
+                    <label class="password-toggle"><input type="checkbox" data-show-password> Show password</label>
                     <button class="btn btn-primary w-100" type="submit">Sign in</button>
                 </form>
             {% endif %}
@@ -55,3 +47,5 @@
     </section>
 </div>
 {% endblock %}
+
+{% block extra_js %}<script src="{% static 'js/password-visibility.js' %}"></script>{% endblock %}

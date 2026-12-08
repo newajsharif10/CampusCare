@@ -2,20 +2,20 @@
 {% block title %}Preventive Maintenance | CampusCare{% endblock %}
 {% block content %}
 <header class="page-header">
-    <div><div class="page-header__eyebrow">Scheduled care</div><h1>Preventive Maintenance</h1><p>Manage recurring maintenance plans separately from corrective Work Orders.</p></div>
+    <div><div class="page-header__eyebrow">Scheduled care</div><h1>Preventive Maintenance</h1><p>Manage recurring maintenance plans separately from corrective Repairs.</p></div>
     {% if can_create %}<a class="btn btn-primary" href="{% url 'maintenance:pm-create' %}">New PM plan</a>{% endif %}
 </header>
 <form method="get" class="card card-body filter-panel mb-4">
     <div class="row g-3 align-items-end">
-        <div class="col-md-3"><label class="form-label" for="pm-facility">Facility</label><select class="form-select" id="pm-facility" name="facility"><option value="">All Facilities</option>{% for facility in facility_options %}<option value="{{ facility.code }}" {% if request.GET.facility == facility.code %}selected{% endif %}>{{ facility }}</option>{% endfor %}</select></div>
-        <div class="col-md-3"><label class="form-label" for="pm-asset">Asset</label><select class="form-select" id="pm-asset" name="asset"><option value="">All Assets</option>{% for asset in asset_options %}<option value="{{ asset.asset_code }}" {% if request.GET.asset == asset.asset_code %}selected{% endif %}>{{ asset }}</option>{% endfor %}</select></div>
+        <div class="col-md-3"><label class="form-label" for="pm-facility">Location</label><select class="form-select" id="pm-facility" name="facility"><option value="">All Locations</option>{% for facility in facility_options %}<option value="{{ facility.code }}" {% if request.GET.facility == facility.code %}selected{% endif %}>{{ facility }}</option>{% endfor %}</select></div>
+        <div class="col-md-3"><label class="form-label" for="pm-asset">Equipment</label><select class="form-select" id="pm-asset" name="asset"><option value="">All Equipment</option>{% for asset in asset_options %}<option value="{{ asset.asset_code }}" {% if request.GET.asset == asset.asset_code %}selected{% endif %}>{{ asset }}</option>{% endfor %}</select></div>
         <div class="col-md-2"><label class="form-label" for="pm-active">Record state</label><select class="form-select" id="pm-active" name="active"><option value="">All states</option><option value="yes" {% if request.GET.active == "yes" %}selected{% endif %}>Active</option><option value="no" {% if request.GET.active == "no" %}selected{% endif %}>Inactive</option></select></div>
         <div class="col-md-2"><label class="form-label" for="pm-due">Due condition</label><select class="form-select" id="pm-due" name="due"><option value="">All conditions</option><option value="yes" {% if request.GET.due == "yes" %}selected{% endif %}>Due / overdue</option><option value="no" {% if request.GET.due == "no" %}selected{% endif %}>Not due</option></select></div>
         <div class="col-md-2"><button class="btn btn-outline-primary w-100" type="submit">Apply filters</button></div>
     </div>
 </form>
 <div class="card shadow-sm"><div class="table-responsive"><table class="table table-hover mb-0">
-    <thead><tr><th>Plan</th><th>Facility / Asset</th><th>Technician</th><th>Frequency</th><th>Next due</th><th>State</th></tr></thead>
+    <thead><tr><th>Plan</th><th>Location / Equipment</th><th>Technician</th><th>Frequency</th><th>Next due</th><th>State</th></tr></thead>
     <tbody>{% for plan in plans %}<tr><td><a href="{{ plan.get_absolute_url }}">{{ plan.title }}</a></td><td>{{ plan.facility.name }}<br><small class="text-body-secondary">{{ plan.asset|default:"Facility-only" }}</small></td><td>{{ plan.assigned_technician.username|default:"Unassigned" }}</td><td>Every {{ plan.interval_days }} days</td><td>{{ plan.next_due_at|date:"Y-m-d H:i T" }}</td><td>{% if not plan.is_active %}<span class="badge text-bg-secondary">Record: Inactive</span>{% elif plan.is_overdue %}<span class="badge text-bg-danger">Due: Overdue</span>{% else %}<span class="badge text-bg-success">Due: Scheduled</span>{% endif %}</td></tr>{% empty %}<tr><td colspan="6" class="empty-state">No authorized PM plans match the current filters.</td></tr>{% endfor %}</tbody>
 </table></div></div>
 {% endblock %}

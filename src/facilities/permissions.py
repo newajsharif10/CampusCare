@@ -38,6 +38,22 @@ def facilities_visible_to(user):
     return Facility.objects.none()
 
 
+def visible_location_paths(facilities):
+    """Stop each breadcrumb at the first ancestor outside the visible queryset."""
+    nodes = {pk: (name, parent) for pk, name, parent in facilities.values_list("pk", "name", "parent_id")}
+    paths = {}
+    for pk in nodes:
+        names = []
+        seen = set()
+        current = pk
+        while current in nodes and current not in seen:
+            seen.add(current)
+            name, current = nodes[current]
+            names.append(name)
+        paths[pk] = " › ".join(reversed(names))
+    return paths
+
+
 def assets_visible_to(user):
     if not user.is_authenticated:
         return Asset.objects.none()

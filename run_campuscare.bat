@@ -18,6 +18,19 @@ if not exist ".env" (
     exit /b 1
 )
 
+echo Checking required Python dependencies...
+".venv\Scripts\python.exe" -c "import django, psycopg, dotenv, qrcode, PIL; from PIL import Image, UnidentifiedImageError" >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: One or more required dependencies are missing or damaged in .venv.
+    echo Verifying missing module:
+    ".venv\Scripts\python.exe" -c "import django, psycopg, dotenv, qrcode, PIL; from PIL import Image, UnidentifiedImageError"
+    echo.
+    echo Please install requirements into the project virtual environment:
+    echo   .venv\Scripts\python.exe -m pip install -r requirements.txt
+    pause
+    exit /b 1
+)
+
 cd /d "%~dp0src"
 if errorlevel 1 (
     echo ERROR: Could not enter the CampusCare src directory.

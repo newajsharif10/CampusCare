@@ -11,6 +11,8 @@ from django.utils import timezone
 class User(AbstractUser):
     """CampusCare authentication identity with one application role."""
 
+    demo_identity = models.UUIDField(null=True, unique=True, editable=False)
+
     class SoftwareRole(models.TextChoices):
         REQUESTER = "requester", "Requester"
         FACILITY_COORDINATOR = "facility_coordinator", "Facility Coordinator"
@@ -40,6 +42,14 @@ class User(AbstractUser):
                 name="accounts_user_valid_software_role",
             ),
         ]
+
+    @property
+    def role_label(self):
+        return {
+            self.SoftwareRole.FACILITY_COORDINATOR: "Coordinator",
+            self.SoftwareRole.MAINTENANCE_TECHNICIAN: "Technician",
+            self.SoftwareRole.ADMINISTRATOR: "Administrator",
+        }.get(self.software_role, self.get_software_role_display())
 
     @property
     def is_campuscare_administrator(self):

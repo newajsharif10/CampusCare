@@ -1,24 +1,19 @@
 {% extends "base.html" %}
-
-{% block title %}Assets · CampusCare{% endblock %}
-
+{% load maintenance_status %}
+{% block title %}Equipment · CampusCare{% endblock %}
 {% block content %}
-<header class="page-header">
-    <div><div class="page-header__eyebrow">Asset registry</div><h1>Assets</h1><p>Find maintainable equipment within your authorized Facilities.</p></div>
-    {% if can_manage %}<a class="btn btn-primary" href="{% url 'facilities:asset-create' %}">Register asset</a>{% endif %}
-</header>
-
-
-<form class="card card-body filter-panel row g-2 mb-4" method="get">
-    <div class="col-lg-4"><label class="form-label" for="asset-search">Search</label><input class="form-control" id="asset-search" name="q" value="{{ request.GET.q }}" placeholder="Code, name, or serial number"></div>
-    <div class="col-lg-2"><label class="form-label" for="asset-category">Category</label><select class="form-select" id="asset-category" name="category"><option value="">All categories</option>{% for category in categories %}<option value="{{ category.pk }}" {% if request.GET.category == category.pk|stringformat:'s' %}selected{% endif %}>{{ category.name }}</option>{% endfor %}</select></div>
-    <div class="col-lg-2"><label class="form-label" for="asset-facility">Facility</label><select class="form-select" id="asset-facility" name="facility"><option value="">All facilities</option>{% for facility in facility_options %}<option value="{{ facility.code }}" {% if request.GET.facility == facility.code %}selected{% endif %}>{{ facility.name }}</option>{% endfor %}</select></div>
-    <div class="col-lg-2"><label class="form-label" for="asset-status">Status</label><select class="form-select" id="asset-status" name="status"><option value="">All statuses</option>{% for value, label in asset_statuses %}<option value="{{ value }}" {% if request.GET.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-    <div class="col-lg-2"><button class="btn btn-outline-primary w-100" type="submit">Filter</button></div>
-</form>
-
-<div class="table-responsive"><table class="table align-middle bg-white border">
-    <thead><tr><th>Asset code</th><th>Name</th><th>Category</th><th>Facility</th><th>Status</th><th>Record</th></tr></thead>
-    <tbody>{% for asset in assets %}<tr><td><a href="{{ asset.get_absolute_url }}">{{ asset.asset_code }}</a></td><td>{{ asset.name }}</td><td>{{ asset.category.name }}</td><td>{{ asset.facility.name }}</td><td><span class="badge text-bg-secondary">{{ asset.get_status_display }}</span></td><td>{% if asset.is_active %}Active{% else %}Inactive{% endif %}</td></tr>{% empty %}<tr><td class="empty-state" colspan="6">No Assets match these filters.</td></tr>{% endfor %}</tbody>
-</table></div>
+<header class="page-header"><div><h1>Equipment</h1><p>Find an item, check its condition and open its repair history.</p></div>
+{% if can_manage %}<a class="btn btn-primary" href="{% url 'facilities:asset-create' %}">Add equipment</a>{% endif %}</header>
+<form class="registry-tools equipment-tools" method="get">
+<div><label for="asset-search">Search equipment</label><input class="form-control" id="asset-search" name="q" value="{{ request.GET.q }}" placeholder="Name, ID or serial number"></div>
+<div><label for="asset-category">Category</label><select class="form-select" name="category" id="asset-category"><option value="">All categories</option>{% for category in categories %}<option value="{{ category.pk }}" {% if request.GET.category == category.pk|stringformat:"s" %}selected{% endif %}>{{ category.name }}</option>{% endfor %}</select></div>
+<div><label for="asset-facility">Location</label><select class="form-select" name="facility" id="asset-facility"><option value="">All locations</option>{% for facility in facility_options %}<option value="{{ facility.code }}" {% if request.GET.facility == facility.code %}selected{% endif %}>{{ facility.name }}</option>{% endfor %}</select></div>
+<div><label for="asset-status">Condition</label><select class="form-select" name="status" id="asset-status"><option value="">All conditions</option>{% for value,label in asset_statuses %}<option value="{{ value }}" {% if value == request.GET.status %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+{% if request.GET.active == "yes" %}<input type="hidden" name="active" value="yes">{% endif %}
+<div class="filter-actions"><button class="btn btn-primary">Filter</button><a href="{% url 'facilities:asset-list' %}">Clear</a></div></form>
+<p class="result-count">{{ assets|length }} item{{ assets|length|pluralize }}{% if is_ruet_demo %} · Illustrative equipment in the RUET demonstration{% endif %}</p>
+<div class="registry-surface table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Equipment</th><th>Category</th><th>Location</th><th>Condition</th></tr></thead><tbody>
+{% for asset in assets %}<tr><td><a href="{{ asset.get_absolute_url }}"><strong>{{ asset.name|equipment_name }}</strong></a><small class="row-meta">{{ asset.asset_code }}{% if can_manage and not asset.is_active %} · Inactive record{% endif %}</small></td>
+<td>{{ asset.category.name }}</td><td>{{ asset.location_path }}</td><td><span class="badge {% if asset.status == 'operational' %}text-bg-success{% elif asset.status == 'needs_attention' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">{{ asset.get_status_display }}</span></td></tr>
+{% empty %}<tr><td colspan="4" class="queue-empty">No equipment matches these filters.</td></tr>{% endfor %}</tbody></table></div>
 {% endblock %}

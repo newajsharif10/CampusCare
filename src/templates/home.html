@@ -1,13 +1,17 @@
 {% extends "base.html" %}
-{% block title %}CampusCare | University Facility Maintenance{% endblock %}
+{% block title %}CampusCare · RUET campus maintenance{% endblock %}
 {% block content %}
-<section class="public-home">
-    <h1>CampusCare</h1>
-    <p class="public-home__lead">Facility maintenance with clear responsibility from report to verified resolution.</p>
-    <div class="public-home__actions">
-        <a class="btn btn-primary" href="{% url 'login' %}">Sign in</a>
-        <a class="btn btn-outline-primary" href="{% url 'accounts:register' %}">Create requester account</a>
+<section class="welcome">
+    <div class="welcome-copy"><p class="page-header__eyebrow">RUET campus maintenance</p>
+        <h1>A better way to care for our campus.</h1>
+        <p>Report a campus problem, follow the repair and confirm when it’s fixed.</p>
+        <div class="d-flex flex-wrap gap-2"><a class="btn btn-primary" href="{% url 'login' %}">Sign in</a><a class="btn btn-outline-primary" href="{% url 'accounts:register' %}">Create account</a></div>
     </div>
-    <div class="process-row" aria-label="CampusCare process"><span>Report</span><span>Authorize</span><span>Maintain</span><span>Verify</span></div>
+    <div class="welcome-guide"><h2>From report to repair</h2><ol>
+        <li><strong>Report</strong><span>Tell us what happened and where.</span></li>
+        <li><strong>Assign</strong><span>A coordinator chooses a technician.</span></li>
+        <li><strong>Repair</strong><span>The technician records the work and adds a photo.</span></li>
+        <li><strong>Confirm</strong><span>Check the result or send it back for another repair.</span></li>
+    </ol></div>
 </section>
 {% endblock %}

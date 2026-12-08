@@ -1,55 +1,66 @@
 {% extends "base.html" %}
+{% load maintenance_status %}
 
 {% block title %}WO-{{ work_order.reference }} | CampusCare{% endblock %}
 
 {% block content %}
 <header class="page-header">
     <div>
-        <div class="page-header__eyebrow">Work Order WO-{{ work_order.reference }}</div>
+        <div class="page-header__eyebrow">Issue MR-{{ work_order.maintenance_request.reference|stringformat:"s"|slice:":8" }}</div>
         <h1>{{ work_order.maintenance_request.title }}</h1>
-        <span class="badge text-bg-primary fs-6">{{ work_order.get_status_display }}</span>
-        {% if work_order.is_overdue %}<span class="badge text-bg-danger fs-6">Overdue</span>{% endif %}
-        {% if work_order.escalation_level %}<span class="badge text-bg-warning fs-6">{{ work_order.escalation_label }}</span>{% endif %}
+
     </div>
-    <div class="d-flex flex-wrap gap-2">
-        {% if can_assign %}<a class="btn btn-primary" href="{% url 'maintenance:work-order-assign' work_order.reference %}">Assign Technician</a>{% endif %}
-        {% if can_start %}
+    <div class="d-flex align-items-start flex-wrap gap-2">
+        {% if can_assign %}
+            <a class="btn btn-primary" href="{% url 'maintenance:work-order-assign' work_order.reference %}">Assign Technician</a>
+        {% elif can_start %}
             <form method="post" action="{% url 'maintenance:work-order-start' work_order.reference %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Start Work</button></form>
-        {% endif %}
-        {% if can_update_work %}
-            <a class="btn btn-outline-primary" href="{% url 'maintenance:work-order-details' work_order.reference %}">Diagnosis &amp; Work Details</a>
-            <a class="btn btn-outline-warning" href="{% url 'maintenance:work-order-hold' work_order.reference %}">Put On Hold</a>
-            <a class="btn btn-success" href="{% url 'maintenance:work-order-resolution' work_order.reference %}">Submit Resolution</a>
-        {% endif %}
-        {% if can_resume %}
+        {% elif can_update_work %}
+            {% if work_order.diagnosis and work_order.repair_action %}
+                <a class="btn btn-primary" href="{% url 'maintenance:work-order-resolution' work_order.reference %}">Submit repair for verification</a>
+            {% else %}
+                <a class="btn btn-primary" href="{% url 'maintenance:work-order-details' work_order.reference %}">Diagnosis &amp; Work Details</a>
+            {% endif %}
+        {% elif can_resume %}
             <form method="post" action="{% url 'maintenance:work-order-resume' work_order.reference %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Resume Work</button></form>
-        {% endif %}
-        {% if can_resume_reopened %}
+        {% elif can_resume_reopened %}
             <form method="post" action="{% url 'maintenance:work-order-resume-reopened' work_order.reference %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Resume Reopened Work</button></form>
+        {% else %}
+            <a class="btn btn-primary" href="{% url 'maintenance:work-order-history' work_order.reference %}">Full History</a>
         {% endif %}
-        <a class="btn btn-outline-primary" href="{% url 'maintenance:work-order-history' work_order.reference %}">Full History</a>
-        <a class="btn btn-outline-secondary" href="{% url 'maintenance:work-order-list' %}">Back to Work Orders</a>
+        <div class="dropdown">
+            <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">More actions</button>
+            <ul class="dropdown-menu dropdown-menu-end">
+                {% if can_update_work %}
+                    {% if work_order.diagnosis and work_order.repair_action %}
+                        <li><a class="dropdown-item" href="{% url 'maintenance:work-order-details' work_order.reference %}">Diagnosis &amp; Work Details</a></li>
+                    {% endif %}
+                    <li><a class="dropdown-item" href="{% url 'maintenance:work-order-hold' work_order.reference %}">Put On Hold</a></li>
+                {% endif %}
+                {% if can_assign or can_start or can_update_work or can_resume or can_resume_reopened %}
+                    <li><a class="dropdown-item" href="{% url 'maintenance:work-order-history' work_order.reference %}">Full History</a></li>
+                {% endif %}
+                <li><a class="dropdown-item" href="{% url 'maintenance:work-order-list' %}">Back to Repairs</a></li>
+            </ul>
+        </div>
     </div>
 </header>
+{% workflow work_order %}
 
-
-{% if work_order.status == "verification_pending" %}
-<div class="alert alert-info">The Technician submitted this work for Requester verification. Technician execution is read-only while the decision is pending.</div>
-{% endif %}
-{% if work_order.status == "reopened" %}<div class="alert alert-warning">Verification found the issue Not Fixed. Review the retained feedback below, then resume the same Work Order.</div>{% endif %}
-{% if work_order.status == "closed" %}<div class="alert alert-success">This Work Order is Closed after a verified Fixed outcome.</div>{% endif %}
 
 <div class="row g-4">
     <div class="col-lg-8">
+        {% include "maintenance/repair_timeline.html" %}
+
         <section class="record-section">
             <h2 class="h5">Authorized work context</h2>
             <dl class="row mb-0">
-                <dt class="col-sm-4">Maintenance Request</dt><dd class="col-sm-8">MR-{{ work_order.maintenance_request.reference }}</dd>
+                <dt class="col-sm-4">Issue</dt><dd class="col-sm-8">MR-{{ work_order.maintenance_request.reference }}</dd>
                 <dt class="col-sm-4">Issue</dt><dd class="col-sm-8">{{ work_order.maintenance_request.title }}</dd>
                 <dt class="col-sm-4">Description</dt><dd class="col-sm-8">{{ work_order.maintenance_request.description|linebreaksbr }}</dd>
-                <dt class="col-sm-4">Facility</dt><dd class="col-sm-8">{{ work_order.maintenance_request.facility }}</dd>
-                <dt class="col-sm-4">Asset</dt><dd class="col-sm-8">{{ work_order.maintenance_request.asset|default:"No registered Asset" }}</dd>
-                <dt class="col-sm-4">Category</dt><dd class="col-sm-8">{{ work_order.maintenance_request.category }}</dd>
+                <dt class="col-sm-4">Location</dt><dd class="col-sm-8">{{ work_order.maintenance_request.facility }}</dd>
+                <dt class="col-sm-4">Equipment</dt><dd class="col-sm-8">{{ work_order.maintenance_request.asset.name|equipment_name|default:"No registered equipment" }}</dd>
+                <dt class="col-sm-4">Category</dt><dd class="col-sm-8">{{ work_order.maintenance_request.category.name }}</dd>
                 <dt class="col-sm-4">Requester urgency</dt><dd class="col-sm-8">{{ work_order.maintenance_request.get_requester_urgency_display }} <span class="text-body-secondary">(advisory only)</span></dd>
             </dl>
         </section>
@@ -80,20 +91,7 @@
             </div>
         </section>
 
-        {% if work_order.resolution_attempts.all %}
-        <section class="record-section">
-            <h2 class="h5">Resolution cycles</h2>
-            {% for attempt in work_order.resolution_attempts.all %}
-            <div class="border rounded p-3 mb-3">
-                <h3 class="h6">Attempt #{{ attempt.attempt_number }}</h3>
-                <p>{{ attempt.resolution_summary|linebreaksbr }}</p>
-                <p class="small text-body-secondary">Submitted by {{ attempt.submitted_by.username }} on {{ attempt.submitted_at|date:"Y-m-d H:i T" }}</p>
-                <ul>{% for evidence in attempt.evidence.all %}<li><a href="{% url 'maintenance:work-order-evidence-view' evidence.pk %}">View protected evidence</a>{% if evidence.caption %} — {{ evidence.caption }}{% endif %}</li>{% endfor %}</ul>
-                {% if attempt.verification %}<div class="alert {% if attempt.verification.outcome == 'fixed' %}alert-success{% else %}alert-warning{% endif %} mb-0"><strong>{{ attempt.verification.get_outcome_display }}</strong>{% if attempt.verification.comment %}: {{ attempt.verification.comment }}{% endif %}<br><small>Verified by {{ attempt.verification.verifier.username }} on {{ attempt.verification.verified_at|date:"Y-m-d H:i T" }}</small></div>{% else %}<span class="badge text-bg-info">Awaiting verification</span>{% endif %}
-            </div>
-            {% endfor %}
-        </section>
-        {% endif %}
+        {% include "maintenance/repair_evidence.html" %}
     </div>
 
     <div class="col-lg-4">

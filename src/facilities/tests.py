@@ -345,6 +345,32 @@ class FacilityAuthorizationTests(TestCase):
             facility=self.visible_facility,
         )
 
+    def test_equipment_filters_keep_hidden_locations_out_of_results_and_choices(self):
+        self.client.force_login(self.coordinator)
+        response = self.client.get(reverse("facilities:asset-list"), {"facility": self.hidden_facility.code})
+        self.assertEqual(list(response.context["assets"]), [])
+        self.assertNotContains(response, self.hidden_facility.name)
+        self.assertContains(response, "No equipment matches these filters.")
+
+    def test_registry_paths_stop_at_inaccessible_parent(self):
+        self.visible_facility.parent = self.hidden_facility
+        self.visible_facility.save()
+        self.client.force_login(self.coordinator)
+        for url in (reverse("facilities:facility-list"), self.visible_asset.get_absolute_url()):
+            response = self.client.get(url)
+            self.assertContains(response, self.visible_facility.name)
+            self.assertNotContains(response, self.hidden_facility.name)
+        self.client.force_login(self.admin_user)
+        self.assertContains(self.client.get(self.visible_asset.get_absolute_url()), "Hidden Facility › Visible Facility")
+
+    def test_facility_form_rejects_duplicate_name_within_parent(self):
+        from .forms import FacilityForm
+
+        data = {"name": self.visible_facility.name.lower(), "code": "ANOTHER",
+                "facility_type": Facility.FacilityType.LABORATORY}
+        self.assertIn("name", FacilityForm(data).errors)
+        self.assertTrue(FacilityForm({**data, "parent": self.hidden_facility.pk}).is_valid())
+
     def test_anonymous_users_are_redirected(self):
         for url in (
             reverse("facilities:facility-list"),

@@ -1,0 +1,14 @@
+{% if work_order.resolution_attempts.all %}
+        <section class="record-section">
+            <h2 class="h5">Repair evidence</h2>
+            {% for attempt in work_order.resolution_attempts.all %}
+            <div class="border rounded p-3 mb-3">
+                <h3 class="h6">Attempt #{{ attempt.attempt_number }}</h3>
+                <p>{{ attempt.resolution_summary|linebreaksbr }}</p>
+                <p class="small text-body-secondary">Submitted by {{ attempt.submitted_by.username }} on {{ attempt.submitted_at|date:"Y-m-d H:i T" }}</p>
+                <ul>{% for evidence in attempt.evidence.all %}<li><a href="{% url 'maintenance:work-order-evidence-view' evidence.pk %}">View repair photo</a>{% if evidence.caption %} — {{ evidence.caption }}{% endif %}</li>{% endfor %}</ul>
+                {% if attempt.verification %}<div class="alert {% if attempt.verification.outcome == 'fixed' %}alert-success{% else %}alert-warning{% endif %} mb-0"><strong>{{ attempt.verification.get_outcome_display }}</strong>{% if attempt.verification.comment %}: {{ attempt.verification.comment }}{% endif %}<br><small>Verified by {{ attempt.verification.verifier.username }} on {{ attempt.verification.verified_at|date:"Y-m-d H:i T" }}</small></div>{% else %}<span class="badge text-bg-info">Awaiting verification</span>{% endif %}
+            </div>
+            {% endfor %}
+        </section>
+        {% endif %}

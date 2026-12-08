@@ -27,12 +27,53 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
         attempt = self.submit_valid_resolution(work_order)
         return work_order, attempt
 
+    def test_fixed_decision_preserves_retired_asset(self):
+        order, attempt = self.pending_work_order()
+        Asset.objects.filter(pk=self.asset.pk).update(status=Asset.Status.RETIRED, is_active=False)
+        order.verify_resolution(self.requester, "fixed", attempt_id=attempt.pk)
+        self.asset.refresh_from_db()
+        self.assertEqual(order.status, WorkOrder.Status.CLOSED)
+        self.assertEqual(self.asset.status, Asset.Status.RETIRED)
+        self.assertFalse(self.asset.is_active)
+
+    def test_old_verification_tab_cannot_decide_second_attempt(self):
+        work_order, first = self.pending_work_order()
+        self.client.force_login(self.requester)
+        url = reverse("maintenance:work-order-verify", args=[work_order.reference])
+        displayed = self.client.get(url).context["form"].initial["attempt_id"]
+        self.client.post(url, {"attempt_id": displayed, "outcome": "not_fixed", "comment": "Still broken"})
+        work_order.resume_reopened_work(self.technician)
+        second = self.submit_valid_resolution(work_order)
+        response = self.client.post(url, {"attempt_id": displayed, "outcome": "fixed"})
+        self.assertContains(response, "no longer current")
+        work_order.refresh_from_db()
+        self.asset.refresh_from_db()
+        self.assertEqual(work_order.status, WorkOrder.Status.VERIFICATION_PENDING)
+        self.assertEqual(self.asset.status, Asset.Status.UNDER_MAINTENANCE)
+        self.assertEqual(work_order.verifications.count(), 1)
+        self.assertEqual(first.verification.outcome, WorkOrderVerification.Outcome.NOT_FIXED)
+        self.assertFalse(WorkOrderVerification.objects.filter(resolution_attempt=second).exists())
+
+    def test_close_preserves_other_active_repair_and_allows_new_fault_after_last_close(self):
+        first, attempt = self.pending_work_order()
+        second, another = self.pending_work_order()
+        first.verify_resolution(self.requester, "fixed", attempt_id=attempt.pk)
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.status, Asset.Status.UNDER_MAINTENANCE)
+        second.verify_resolution(self.requester, "fixed", attempt_id=another.pk)
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.status, Asset.Status.OPERATIONAL)
+        self.client.force_login(self.requester)
+        response = self.client.post(reverse("maintenance:request-create"), self.valid_submission_data(asset=self.asset.pk))
+        self.assertEqual(response.status_code, 302)
+
     def test_fixed_verification_closes_and_restores_asset(self):
         work_order, attempt = self.pending_work_order()
         started_at = work_order.started_at
 
         verification = work_order.verify_resolution(
-            self.requester, WorkOrderVerification.Outcome.FIXED, "Cooling is restored."
+            self.requester, WorkOrderVerification.Outcome.FIXED, "Cooling is restored.",
+            attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
         )
 
         work_order.refresh_from_db()
@@ -60,6 +101,7 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
             self.requester,
             WorkOrderVerification.Outcome.NOT_FIXED,
             "The room is still not cooling.",
+            attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
         )
 
         work_order.refresh_from_db()
@@ -84,7 +126,8 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
         work_order, attempt = self.pending_work_order()
         with self.assertRaises(ValidationError):
             work_order.verify_resolution(
-                self.requester, WorkOrderVerification.Outcome.NOT_FIXED, "   "
+                self.requester, WorkOrderVerification.Outcome.NOT_FIXED, "   ",
+                attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
             )
         work_order.refresh_from_db()
         self.assertEqual(work_order.status, WorkOrder.Status.VERIFICATION_PENDING)
@@ -98,6 +141,7 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
             self.requester,
             WorkOrderVerification.Outcome.NOT_FIXED,
             "The cooling failed again.",
+            attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
         )
 
         work_order.resume_reopened_work(self.technician)
@@ -129,7 +173,8 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
         self.assertEqual(first.verification.outcome, WorkOrderVerification.Outcome.NOT_FIXED)
 
         work_order.verify_resolution(
-            self.requester, WorkOrderVerification.Outcome.FIXED, "Now fixed."
+            self.requester, WorkOrderVerification.Outcome.FIXED, "Now fixed.",
+            attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
         )
         work_order.refresh_from_db()
         self.assertEqual(work_order.status, WorkOrder.Status.CLOSED)
@@ -151,18 +196,21 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
         ):
             with self.subTest(actor=actor.username), self.assertRaises(ValidationError):
                 work_order.verify_resolution(
-                    actor, WorkOrderVerification.Outcome.FIXED, "Forged decision"
+                    actor, WorkOrderVerification.Outcome.FIXED, "Forged decision",
+                    attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
                 )
         self.assertFalse(WorkOrderVerification.objects.exists())
 
     def test_duplicate_verification_for_attempt_is_rejected(self):
         work_order, attempt = self.pending_work_order()
         work_order.verify_resolution(
-            self.requester, WorkOrderVerification.Outcome.FIXED, "Confirmed."
+            self.requester, WorkOrderVerification.Outcome.FIXED, "Confirmed.",
+            attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
         )
         with self.assertRaises(ValidationError):
             work_order.verify_resolution(
-                self.requester, WorkOrderVerification.Outcome.FIXED, "Duplicate."
+                self.requester, WorkOrderVerification.Outcome.FIXED, "Duplicate.",
+                attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
             )
         self.assertEqual(WorkOrderVerification.objects.filter(resolution_attempt=attempt).count(), 1)
 
@@ -184,7 +232,8 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
         work_order, attempt = self.pending_work_order()
         evidence = attempt.evidence.get()
         verification = work_order.verify_resolution(
-            self.requester, WorkOrderVerification.Outcome.FIXED, "Confirmed."
+            self.requester, WorkOrderVerification.Outcome.FIXED, "Confirmed.",
+            attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
         )
         attempt.resolution_summary = "Rewritten"
         with self.assertRaises(ValidationError):
@@ -212,6 +261,7 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
             url,
             {
                 "outcome": WorkOrderVerification.Outcome.FIXED,
+                "attempt_id": attempt.pk,
                 "comment": "Confirmed by requester.",
                 "verifier": self.administrator.pk,
                 "status": WorkOrder.Status.REOPENED,
@@ -245,6 +295,7 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
             self.requester,
             WorkOrderVerification.Outcome.NOT_FIXED,
             "Still broken.",
+            attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
         )
         history_url = reverse("maintenance:work-order-history", args=[work_order.reference])
         self.client.force_login(self.requester)
@@ -253,6 +304,12 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
         self.assertContains(response, "Attempt #1")
         self.assertContains(response, "Not Fixed")
         self.assertContains(response, attempt.resolution_summary)
+        self.assertContains(response, work_order.maintenance_request.get_absolute_url())
+
+        self.client.force_login(self.technician)
+        technician_history = self.client.get(history_url)
+        self.assertContains(technician_history, work_order.get_absolute_url())
+        self.assertNotContains(technician_history, work_order.maintenance_request.get_absolute_url())
 
         other_requester = User.objects.create_user(
             username="history-other-requester",
@@ -267,7 +324,8 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
     def test_asset_and_facility_history_use_the_same_scoped_work_orders(self):
         work_order, _ = self.pending_work_order()
         work_order.verify_resolution(
-            self.requester, WorkOrderVerification.Outcome.FIXED, "Confirmed fixed."
+            self.requester, WorkOrderVerification.Outcome.FIXED, "Confirmed fixed.",
+            attempt_id=work_order.resolution_attempts.latest("attempt_number").pk,
         )
         asset_url = reverse(
             "maintenance:asset-maintenance-history", args=[self.asset.asset_code]

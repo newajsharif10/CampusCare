@@ -1,51 +1,15 @@
 {% extends "base.html" %}
-
-{% block title %}Facilities · CampusCare{% endblock %}
-
+{% block title %}Locations · CampusCare{% endblock %}
 {% block content %}
-<header class="page-header">
-    <div>
-        <div class="page-header__eyebrow">Campus locations</div>
-        <h1>Facilities</h1>
-        <p>Browse the authorized academic, administrative, shared, and residential hierarchy.</p>
-    </div>
-    {% if can_manage %}<a class="btn btn-primary" href="{% url 'facilities:facility-create' %}">New facility</a>{% endif %}
-</header>
-
-
-<form class="card card-body filter-panel row g-2 mb-4" method="get">
-    <div class="col-md-7">
-        <label class="visually-hidden" for="facility-search">Search</label>
-        <input class="form-control" id="facility-search" name="q" value="{{ request.GET.q }}" placeholder="Search name or code">
-    </div>
-    <div class="col-md-3">
-        <label class="visually-hidden" for="facility-type">Facility type</label>
-        <select class="form-select" id="facility-type" name="type">
-            <option value="">All types</option>
-            {% for value, label in facility_types %}
-                <option value="{{ value }}" {% if request.GET.type == value %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-        </select>
-    </div>
-    <div class="col-md-2"><button class="btn btn-outline-primary w-100" type="submit">Filter</button></div>
-</form>
-
-<div class="table-responsive">
-    <table class="table align-middle bg-white border">
-        <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Parent</th><th>Status</th></tr></thead>
-        <tbody>
-            {% for facility in facilities %}
-                <tr>
-                    <td><a href="{{ facility.get_absolute_url }}">{{ facility.code }}</a></td>
-                    <td>{{ facility.name }}</td>
-                    <td>{{ facility.get_facility_type_display }}</td>
-                    <td>{{ facility.display_parent.name|default:"—" }}</td>
-                    <td><span class="badge {% if facility.is_active %}text-bg-success{% else %}text-bg-secondary{% endif %}">Record: {% if facility.is_active %}Active{% else %}Inactive{% endif %}</span></td>
-                </tr>
-            {% empty %}
-                <tr><td class="empty-state" colspan="5">No authorized Facilities match the current filters.</td></tr>
-            {% endfor %}
-        </tbody>
-    </table>
-</div>
+<header class="page-header"><div><h1>Locations</h1><p>Buildings, rooms and shared spaces on campus.</p></div>
+{% if can_manage %}<a class="btn btn-primary" href="{% url 'facilities:facility-create' %}">Add location</a>{% endif %}</header>
+<form class="registry-tools" method="get"><div><label for="facility-search">Search locations</label><input class="form-control" id="facility-search" name="q" value="{{ request.GET.q }}" placeholder="Name or location code"></div>
+<div><label for="facility-type">Location type</label><select class="form-select" name="type" id="facility-type"><option value="">All types</option>{% for value,label in facility_types %}<option value="{{ value }}" {% if request.GET.type == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+{% if request.GET.active == "yes" %}<input type="hidden" name="active" value="yes">{% endif %}
+<div class="filter-actions"><button class="btn btn-primary">Filter</button><a href="{% url 'facilities:facility-list' %}">Clear</a></div></form>
+<p class="result-count">{{ facilities|length }} location{{ facilities|length|pluralize }}</p>
+<div class="registry-surface">{% regroup facilities by parent_path as regions %}
+{% for region in regions %}<section class="location-group"><h2>{{ region.grouper|default:"Campus locations" }}</h2>
+{% for location in region.list %}<div class="location-row"><div><a href="{{ location.get_absolute_url }}">{{ location.name }}</a><small class="row-meta">{{ location.code }}</small></div><span>{{ location.get_facility_type_display }}</span>{% if can_manage and not location.is_active %}<span class="badge text-bg-secondary">Inactive</span>{% endif %}</div>{% endfor %}</section>
+{% empty %}<p class="queue-empty">No locations match your filters.</p>{% endfor %}</div>
 {% endblock %}
