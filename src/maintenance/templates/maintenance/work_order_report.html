@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% load maintenance_status %}
 
-{% block title %}Work Order Report | CampusCare{% endblock %}
+{% block title %}Repair Report | CampusCare{% endblock %}
 
 {% block content %}
-<header class="page-header"><div><p class="page-header__eyebrow">Management visibility</p><h1>Work Order Operational Report</h1><p>Filtered totals and rows are calculated only from Work Orders currently authorized to you.</p></div></header>
+<header class="page-header"><div><p class="page-header__eyebrow">Management visibility</p><h1>Repair Operational Report</h1><p>Filtered totals and rows are calculated only from Repairs currently authorized to you.</p></div></header>
 
 <form method="get" class="card card-body filter-panel mb-4">
     {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
@@ -16,21 +17,21 @@
 </form>
 
 <div class="row g-3 mb-4">
-    <div class="col-md-6"><div class="card card-body shadow-sm"><span class="text-body-secondary">Filtered Work Orders</span><strong class="display-6" data-report-total>{{ total }}</strong></div></div>
+    <div class="col-md-6"><div class="card card-body shadow-sm"><span class="text-body-secondary">Filtered Repairs</span><strong class="display-6" data-report-total>{{ total }}</strong></div></div>
     <div class="col-md-6"><div class="card card-body shadow-sm"><span class="text-body-secondary">Overdue unresolved</span><strong class="display-6" data-report-overdue>{{ overdue_count }}</strong></div></div>
 </div>
 
 <div class="row g-4 mb-4">
     <div class="col-lg-6"><section class="card card-body shadow-sm h-100"><h2 class="h5">Status summary</h2><table class="table table-sm mb-0"><thead><tr><th scope="col">Status</th><th scope="col" class="text-end">Count</th></tr></thead><tbody>{% for item in status_summary %}<tr><td>{{ item.label }}</td><td class="text-end">{{ item.count }}</td></tr>{% endfor %}</tbody></table></section></div>
-    <div class="col-lg-6"><section class="card card-body shadow-sm h-100"><h2 class="h5">Facility summary</h2><table class="table table-sm mb-0"><thead><tr><th scope="col">Facility</th><th scope="col" class="text-end">Count</th></tr></thead><tbody>{% for item in facility_summary %}<tr><td>{{ item.maintenance_request__facility__code }} — {{ item.maintenance_request__facility__name }}</td><td class="text-end">{{ item.total }}</td></tr>{% empty %}<tr><td colspan="2" class="text-body-secondary">No authorized Facilities match these filters.</td></tr>{% endfor %}</tbody></table></section></div>
+    <div class="col-lg-6"><section class="card card-body shadow-sm h-100"><h2 class="h5">Location summary</h2><table class="table table-sm mb-0"><thead><tr><th scope="col">Location</th><th scope="col" class="text-end">Count</th></tr></thead><tbody>{% for item in facility_summary %}<tr><td>{{ item.maintenance_request__facility__code }} — {{ item.maintenance_request__facility__name }}</td><td class="text-end">{{ item.total }}</td></tr>{% empty %}<tr><td colspan="2" class="text-body-secondary">No authorized Locations match these filters.</td></tr>{% endfor %}</tbody></table></section></div>
 </div>
 
-<div class="card shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th scope="col">Reference</th><th scope="col">Issue</th><th scope="col">Facility / Asset</th><th scope="col">Category</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Technician</th><th scope="col">Due</th></tr></thead><tbody>
-    {% for item in work_orders %}<tr><td><a href="{{ item.get_absolute_url }}">WO-{{ item.reference }}</a></td><td>{{ item.maintenance_request.title }}</td><td>{{ item.maintenance_request.facility.name }}<br><small class="text-body-secondary">{{ item.maintenance_request.asset|default:"Facility-only" }}</small></td><td>{{ item.maintenance_request.category.name }}</td><td>{{ item.get_priority_display }}</td><td>{{ item.get_status_display }}{% if item.is_overdue %} · Overdue{% endif %}{% if item.escalation_level %}<br><small>{{ item.escalation_label }}</small>{% endif %}</td><td>{{ item.assigned_technician.username|default:"Unassigned" }}</td><td>{{ item.due_at|date:"Y-m-d H:i" }}</td></tr>
-    {% empty %}<tr><td colspan="8" class="text-center text-body-secondary py-4">No authorized Work Orders match the report filters.</td></tr>{% endfor %}
+<div class="card shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th scope="col">Reference</th><th scope="col">Issue</th><th scope="col">Location / Equipment</th><th scope="col">Category</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Technician</th><th scope="col">Due</th></tr></thead><tbody>
+    {% for item in work_orders %}<tr><td><a href="{{ item.get_absolute_url }}">WO-{{ item.reference }}</a></td><td>{{ item.maintenance_request.title }}</td><td>{{ item.maintenance_request.facility.name }}<br><small class="text-body-secondary">{{ item.maintenance_request.asset|default:"Facility-only" }}</small></td><td>{{ item.maintenance_request.category.name }}</td><td>{{ item.get_priority_display }}</td><td>{% status_summary item %}{% if item.escalation_level %}<br><small>{{ item.escalation_label }}</small>{% endif %}</td><td>{{ item.assigned_technician.username|default:"Unassigned" }}</td><td>{{ item.due_at|date:"Y-m-d H:i" }}</td></tr>
+    {% empty %}<tr><td colspan="8" class="text-center text-body-secondary py-4">No authorized Repairs match the report filters.</td></tr>{% endfor %}
 </tbody></table></div></div>
 
-{% if page_obj.paginator.num_pages > 1 %}<nav class="mt-4" aria-label="Work Order report pages"><ul class="pagination justify-content-center">
+{% if page_obj.paginator.num_pages > 1 %}<nav class="mt-4" aria-label="Repair report pages"><ul class="pagination justify-content-center">
     {% if page_obj.has_previous %}<li class="page-item"><a class="page-link" href="?{% if querystring %}{{ querystring }}&{% endif %}page={{ page_obj.previous_page_number }}">Previous</a></li>{% endif %}
     <li class="page-item disabled"><span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span></li>
     {% if page_obj.has_next %}<li class="page-item"><a class="page-link" href="?{% if querystring %}{{ querystring }}&{% endif %}page={{ page_obj.next_page_number }}">Next</a></li>{% endif %}

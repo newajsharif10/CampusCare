@@ -1,0 +1,4 @@
+{% load maintenance_status %}
+{% for issue in issues %}<div class="queue-row"><div><strong>{{ issue.title }}</strong><small class="row-meta">{{ issue.facility.name }}</small></div>
+{% status_summary issue %}<a class="btn btn-sm btn-outline-primary" href="{{ issue.get_absolute_url }}">{{ action }}</a></div>
+{% empty %}<p class="queue-empty">{{ empty }}</p>{% endfor %}

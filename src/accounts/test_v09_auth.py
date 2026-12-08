@@ -141,6 +141,14 @@ class AdministratorAccountAndResponsibilityTests(TestCase):
         self.assertEqual(user.software_role, User.SoftwareRole.FACILITY_COORDINATOR)
         self.assertTrue(user.check_password("Coordinator-Password-881!"))
 
+    def test_editing_requester_keeps_administrator_navigation(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("accounts:user-update", args=[self.requester.pk]))
+        self.assertEqual(response.context["user"], self.admin)
+        self.assertEqual(response.context["form"].instance, self.requester)
+        self.assertContains(response, reverse("accounts:user-list"))
+        self.assertNotContains(response, reverse("maintenance:request-create"))
+
     def test_non_administrator_cannot_access_operational_user_management(self):
         self.client.force_login(self.requester)
         self.assertEqual(self.client.get(reverse("accounts:user-list")).status_code, 403)

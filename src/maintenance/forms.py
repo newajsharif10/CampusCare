@@ -10,8 +10,9 @@ from django.core.validators import FileExtensionValidator
 from django.utils import timezone
 
 from accounts.models import User
+from facilities.presentation import equipment_name
 from facilities.models import Asset, Facility
-from facilities.permissions import assets_visible_to, facilities_visible_to
+from facilities.permissions import assets_visible_to, facilities_visible_to, visible_location_paths
 
 from .evidence import validate_evidence_image
 from .models import (
@@ -22,6 +23,7 @@ from .models import (
     WorkOrderVerification,
 )
 from .permissions import (
+    maintenance_requests_visible_to,
     overdue_work_orders,
     technicians_eligible_for_facility,
     technicians_eligible_for_work_order,
@@ -31,12 +33,20 @@ from .permissions import (
 class BootstrapFormMixin:
     def apply_bootstrap_classes(self):
         for field in self.fields.values():
-            if isinstance(field.widget, forms.CheckboxInput):
+            if isinstance(field.widget, (forms.CheckboxInput, forms.RadioSelect)):
                 field.widget.attrs["class"] = "form-check-input"
             elif isinstance(field.widget, forms.Select):
                 field.widget.attrs["class"] = "form-select"
             else:
                 field.widget.attrs["class"] = "form-control"
+
+
+class FacilityAssetSelect(forms.Select):
+    def create_option(self, name, value, *args, **kwargs):
+        option = super().create_option(name, value, *args, **kwargs)
+        if value:
+            option["attrs"]["data-facility"] = value.instance.facility_id
+        return option
 
 
 class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
@@ -52,7 +62,7 @@ class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
     )
     confirm_duplicate = forms.BooleanField(
         required=False,
-        label="Submit anyway if an active request already exists for this Asset",
+        label="This is a separate issue with the same equipment",
         help_text="Leave unchecked unless the form warns you about a possible duplicate.",
     )
 
@@ -66,7 +76,7 @@ class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
             "title",
             "description",
         )
-        widgets = {"description": forms.Textarea(attrs={"rows": 5})}
+        widgets = {"description": forms.Textarea(attrs={"rows": 5}), "asset": FacilityAssetSelect}
 
     def __init__(self, *args, user, **kwargs):
         self.user = user
@@ -80,7 +90,29 @@ class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
         self.fields["category"].queryset = MaintenanceCategory.objects.filter(
             is_active=True
         )
+        location = self.fields["facility"]
+        paths = visible_location_paths(location.queryset)
+        location.label_from_instance = lambda facility: paths.get(facility.pk, facility.name)
+        location.label = "Location"
+        location.empty_label = "Choose a location"
+        location.help_text = "Choose the closest listed room, lab or building."
+        self.fields["category"].label = "Issue category"
+        self.fields["category"].empty_label = "Choose the kind of problem"
+        self.fields["category"].label_from_instance = lambda category: category.name
+        self.fields["category"].help_text = ""
+        self.fields["asset"].label = "Equipment (optional)"
+        self.fields["asset"].help_text = "Choose an item only if it is listed here."
+        self.fields["asset"].widget.attrs["aria-describedby"] = "asset-guidance"
         self.fields["asset"].required = False
+        self.fields["asset"].empty_label = "General location issue or unlisted item"
+        self.fields["asset"].label_from_instance = lambda item: equipment_name(item.name)
+        self.fields["requester_urgency"].label = "Suggested urgency"
+        self.fields["requester_urgency"].help_text = "The coordinator sets the repair priority."
+        self.fields["title"].label = "Short title"
+        self.fields["title"].widget.attrs["placeholder"] = "For example, water leaking under the sink"
+        self.fields["description"].widget.attrs["placeholder"] = "What happened, and where did you notice it?"
+        self.fields["evidence"].label = "Photo (optional)"
+        self.order_fields(("facility", "asset", "category", "title", "description", "requester_urgency", "evidence", "confirm_duplicate"))
         self.apply_bootstrap_classes()
 
     def clean_evidence(self):
@@ -96,17 +128,21 @@ class MaintenanceRequestForm(BootstrapFormMixin, forms.ModelForm):
         if asset and facility and asset.facility_id != facility.pk:
             self.add_error(
                 "asset",
-                "The selected Asset does not belong to the selected Facility.",
+                "Choose equipment at the selected location.",
             )
-        if asset and not cleaned_data.get("confirm_duplicate"):
-            duplicate_exists = MaintenanceRequest.objects.filter(
+        if asset and facility and asset.facility_id == facility.pk:
+            duplicates = MaintenanceRequest.objects.filter(
                 asset=asset,
                 status__in=MaintenanceRequest.ACTIVE_ASSET_REQUEST_STATUSES,
-            ).exclude(work_order__status=WorkOrder.Status.CLOSED).exists()
-            if duplicate_exists:
+            ).exclude(work_order__status=WorkOrder.Status.CLOSED)
+            self.has_duplicate = duplicates.exists()
+            if self.has_duplicate and not cleaned_data.get("confirm_duplicate"):
+                self.visible_duplicate = maintenance_requests_visible_to(self.user).filter(
+                    pk__in=duplicates.values("pk")
+                ).first()
                 raise ValidationError(
-                    "This Asset already has an active Maintenance Request. "
-                    "Review it first, or select the confirmation checkbox to submit anyway."
+                    "An active issue already exists for this equipment. "
+                    "If this is a separate issue, select the confirmation checkbox and submit again."
                 )
         return cleaned_data
 
@@ -293,7 +329,7 @@ class WorkOrderResolutionForm(BootstrapFormMixin, forms.Form):
 
 class WorkOrderVerificationForm(BootstrapFormMixin, forms.Form):
     attempt_id = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
-    outcome = forms.ChoiceField(choices=WorkOrderVerification.Outcome.choices)
+    outcome = forms.ChoiceField(choices=((WorkOrderVerification.Outcome.FIXED, "Confirm Fixed"), (WorkOrderVerification.Outcome.NOT_FIXED, "Still Not Fixed")), widget=forms.RadioSelect)
     comment = forms.CharField(
         label="Feedback",
         required=False,

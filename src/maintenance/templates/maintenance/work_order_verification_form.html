@@ -2,7 +2,7 @@
 {% block title %}Verify Resolution | CampusCare{% endblock %}
 {% block content %}
 <div class="row justify-content-center"><div class="col-lg-9">
-    <header class="page-header"><div><div class="page-header__eyebrow">WO-{{ work_order.reference }}</div><h1>Verify Technician resolution</h1><p>{{ work_order.maintenance_request.title }}</p></div></header>
+    <header class="page-header"><div><div class="page-header__eyebrow">Issue MR-{{ work_order.maintenance_request.reference|stringformat:"s"|slice:":8" }}</div><h1>Review repair</h1><p>{{ work_order.maintenance_request.title }}</p></div></header>
     <div class="card card-body shadow-sm">
     {% if resolution_attempt %}
     <section class="border rounded p-3 mb-4">
@@ -12,7 +12,7 @@
         <ul>{% for evidence in resolution_attempt.evidence.all %}<li><a href="{% url 'maintenance:work-order-evidence-view' evidence.pk %}">View protected resolution evidence</a>{% if evidence.caption %} — {{ evidence.caption }}{% endif %}</li>{% endfor %}</ul>
     </section>
     {% endif %}
-    <div class="alert alert-info">Fixed will close the Work Order. Not Fixed requires feedback and reopens this same Work Order.</div>
+    <div class="alert alert-info">Confirm Fixed closes the issue. Choose Still Not Fixed and describe what remains so the technician can continue.</div>
     {% if form.errors %}<p><a href="{% url 'maintenance:work-order-verify' work_order.reference %}">Reload the current attempt and review its evidence</a></p>{% endif %}
     <form method="post" novalidate>{% csrf_token %}{{ form.as_p }}<div class="d-flex gap-2"><button class="btn btn-primary" type="submit">Record verification</button><a class="btn btn-outline-secondary" href="{{ work_order.maintenance_request.get_absolute_url }}">Cancel</a></div></form>
 </div></div></div>

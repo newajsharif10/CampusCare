@@ -39,7 +39,7 @@ class DashboardVisibilityTests(VisibilityTestBase):
         self.make_request().start_review(self.coordinator)
         for _ in range(10):
             self.make_request()
-        for actor, label in ((self.coordinator, "Pending Review"), (self.requester, "Awaiting Review")):
+        for actor, label in ((self.coordinator, "Awaiting review"), (self.requester, "Active issues")):
             self.client.force_login(actor)
             dashboard = self.client.get(reverse("dashboard"))
             card = next(c for c in dashboard.context["cards"] if c["label"] == label)
@@ -58,10 +58,25 @@ class DashboardVisibilityTests(VisibilityTestBase):
         for actor in (self.administrator, self.coordinator):
             self.client.force_login(actor)
             dashboard = self.client.get(reverse("dashboard"))
-            card = next(c for c in dashboard.context["cards"] if c["label"] == "Active Work Orders")
+            card = next(c for c in dashboard.context["cards"] if c["label"] == "Active repairs")
             self.assertEqual(card["count"], 1)
-            listed = self.client.get(card["url"]).context["work_orders"]
-            self.assertEqual([order.status for order in listed], [WorkOrder.Status.ASSIGNED])
+            listed = self.client.get(card["url"]).context["maintenance_requests"]
+            self.assertEqual([issue.work_order.status for issue in listed], [WorkOrder.Status.ASSIGNED])
+
+    def test_rejected_and_closed_issues_are_excluded_from_active_cards(self):
+        declined = self.make_request(title="Declined issue")
+        declined.reject(self.coordinator, "Duplicate report.")
+        open_issue = self.make_request(title="Still pending")
+        closed = self.started_work_order(asset_marker=None)
+        self.record_required_work_details(closed)
+        attempt = self.submit_valid_resolution(closed)
+        closed.verify_resolution(self.requester, "fixed", attempt_id=attempt.pk)
+        self.client.force_login(self.requester)
+        cards = {c["label"]: c for c in self.client.get(reverse("dashboard")).context["cards"]}
+        for label, expected in (("Total issues", 3), ("Active issues", 1), ("Completed", 1), ("Needs your action", 0)):
+            self.assertEqual(cards[label]["count"], expected)
+            self.assertEqual(self.client.get(cards[label]["url"]).context["paginator"].count, expected)
+        self.assertEqual(list(self.client.get(cards["Active issues"]["url"]).context["maintenance_requests"]), [open_issue])
 
     def test_dashboard_requires_authentication(self):
         response = self.client.get(reverse("dashboard"))
@@ -90,7 +105,7 @@ class DashboardVisibilityTests(VisibilityTestBase):
             row.pk for row in response.context["recent_completed"]
         } | {row.pk for row in response.context["action_work_orders"]}
         self.assertNotIn(other.pk, visible_ids)
-        self.assertContains(response, "My requests")
+        self.assertContains(response, "My issues")
         self.assertNotContains(response, str(other.reference))
         self.assertEqual(own.maintenance_request.requester, self.requester)
 
@@ -269,10 +284,10 @@ class DashboardVisibilityTests(VisibilityTestBase):
         card_labels_req = [c["label"] for c in resp_req.context["cards"]]
         self.assertEqual(
             card_labels_req,
-            ["My Total Requests", "Awaiting Review", "Needs Verification", "Resolved & Closed"],
+            ["Total issues", "Active issues", "Needs your action", "Completed"],
         )
         self.assertIn("action_work_orders", resp_req.context)
-        self.assertContains(resp_req, "Needs verification")
+        self.assertContains(resp_req, "Needs your attention")
 
         # 2. Coordinator
         self.client.force_login(self.coordinator)
@@ -280,10 +295,10 @@ class DashboardVisibilityTests(VisibilityTestBase):
         card_labels_coord = [c["label"] for c in resp_coord.context["cards"]]
         self.assertEqual(
             card_labels_coord,
-            ["Pending Review", "Active Work Orders", "Reopened Work Orders", "Overdue Work Orders"],
+            ["Awaiting review", "Active repairs", "Reopened", "Overdue"],
         )
         self.assertIn("pending_requests", resp_coord.context)
-        self.assertContains(resp_coord, "Incoming Requests Awaiting Review &amp; Assignment")
+        self.assertContains(resp_coord, "Review &amp; assignment")
 
         # 3. Technician
         self.client.force_login(self.technician)
@@ -294,7 +309,7 @@ class DashboardVisibilityTests(VisibilityTestBase):
             ["Assigned", "In Progress", "On Hold", "Reopened / Needs Attention"],
         )
         self.assertIn("technician_work_queue", resp_tech.context)
-        self.assertContains(resp_tech, "My Assigned Work Queue")
+        self.assertContains(resp_tech, "Jobs to work on")
 
         # 4. Administrator
         self.client.force_login(self.administrator)
@@ -302,10 +317,10 @@ class DashboardVisibilityTests(VisibilityTestBase):
         card_labels_admin = [c["label"] for c in resp_admin.context["cards"]]
         self.assertEqual(
             card_labels_admin,
-            ["Total Requests", "Active Work Orders", "Registered Facilities", "Total Assets"],
+            ["Total issues", "Active repairs", "Locations", "Equipment"],
         )
         self.assertIn("recent_activity", resp_admin.context)
-        self.assertContains(resp_admin, "Recent Campus Maintenance Activity")
+        self.assertContains(resp_admin, "Recent campus repairs")
 
     def test_peripheral_features_deactivated_from_ui(self):
         self.client.force_login(self.administrator)

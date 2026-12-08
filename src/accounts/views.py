@@ -21,6 +21,9 @@ from .models import ResponsibilityAssignment, ResponsibilityAssignmentEvent, Use
 from .permissions import AdministratorRequiredMixin
 
 
+from facilities.permissions import facilities_visible_to
+
+
 class CampusCareLoginView(LoginView):
     authentication_form = CampusCareAuthenticationForm
     template_name = "registration/login.html"
@@ -67,9 +70,9 @@ class ProfileView(LoginRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["assignments"] = self.request.user.active_responsibility_assignments().prefetch_related(
-            "scope__facility_bindings__facility"
-        )
+        if self.request.user.software_role in (User.SoftwareRole.FACILITY_COORDINATOR, User.SoftwareRole.MAINTENANCE_TECHNICIAN):
+            context["assignments"] = self.request.user.active_responsibility_assignments().select_related("scope")
+            context["profile_locations"] = facilities_visible_to(self.request.user).order_by("name")
         return context
 
 
@@ -115,6 +118,7 @@ class UserCreateView(AdministratorRequiredMixin, CreateView):
 
 class UserUpdateView(AdministratorRequiredMixin, UpdateView):
     model = User
+    context_object_name = "edited_account"
     form_class = UserAdministrationUpdateForm
     template_name = "accounts/user_form.html"
     success_url = reverse_lazy("accounts:user-list")

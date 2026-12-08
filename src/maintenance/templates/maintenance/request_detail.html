@@ -1,27 +1,30 @@
 {% extends "base.html" %}
+{% load maintenance_status %}
 
-{% block title %}MR-{{ maintenance_request.reference }} | CampusCare{% endblock %}
+{% block title %}Issue MR-{{ maintenance_request.reference|stringformat:"s"|slice:":8" }} | CampusCare{% endblock %}
 
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
     <div>
-        <div class="text-body-secondary small">MR-{{ maintenance_request.reference }}</div>
+        <div class="text-body-secondary small">Issue MR-{{ maintenance_request.reference|stringformat:"s"|slice:":8" }}</div>
         <h1 class="h2 mb-2">{{ maintenance_request.title }}</h1>
-        <span class="badge text-bg-secondary fs-6">{{ maintenance_request.get_status_display }}</span>
+
     </div>
-    <a class="btn btn-outline-secondary" href="{% url 'maintenance:request-list' %}">Back to requests</a>
+    <a class="btn btn-outline-secondary" href="{% url 'maintenance:request-list' %}">Back to issues</a>
 </div>
 
 
+{% workflow maintenance_request %}
+{% if approve_assign_form %}<a class="btn btn-primary mb-3" href="#review">Review &amp; assign</a>{% elif can_assign_existing %}<a class="btn btn-primary mb-3" href="{% url 'maintenance:work-order-assign' work_order.reference %}">Assign technician</a>{% elif can_verify %}<a class="btn btn-primary mb-3" href="{% url 'maintenance:work-order-verify' work_order.reference %}">Review repair</a>{% endif %}
 <div class="row g-4">
     <div class="col-lg-8">
         <section class="record-section">
             <div class="card-body">
                 <h2 class="h5">Issue report</h2>
                 <dl class="row mb-0">
-                    <dt class="col-sm-4">Facility</dt><dd class="col-sm-8">{{ maintenance_request.facility }}</dd>
-                    <dt class="col-sm-4">Asset</dt><dd class="col-sm-8">{{ maintenance_request.asset|default:"No registered Asset selected" }}</dd>
-                    <dt class="col-sm-4">Category</dt><dd class="col-sm-8">{{ maintenance_request.category }}</dd>
+                    <dt class="col-sm-4">Location</dt><dd class="col-sm-8">{{ maintenance_request.facility.name }}</dd>
+                    <dt class="col-sm-4">Equipment</dt><dd class="col-sm-8">{{ maintenance_request.asset.name|equipment_name|default:"Location only" }}</dd>
+                    <dt class="col-sm-4">Category</dt><dd class="col-sm-8">{{ maintenance_request.category.name }}</dd>
                     <dt class="col-sm-4">Urgency suggestion</dt><dd class="col-sm-8">{{ maintenance_request.get_requester_urgency_display }} <span class="text-body-secondary">(not official priority)</span></dd>
                     {% if show_requester %}<dt class="col-sm-4">Requester</dt><dd class="col-sm-8">{{ maintenance_request.requester.username }}</dd>{% endif %}
                     <dt class="col-sm-4">Description</dt><dd class="col-sm-8">{{ maintenance_request.description|linebreaksbr }}</dd>
@@ -47,29 +50,35 @@
                 <h2 class="h5">Rejection reason</h2>
                 <p class="mb-0">{{ maintenance_request.rejection_reason|linebreaksbr }}</p>
             </section>
-        {% elif maintenance_request.status == "approved" %}
-            <section class="alert alert-success mb-0">
-                Approval made this issue eligible for Work Order creation; approval itself did not automatically create authorized work.
-            </section>
         {% endif %}
 
         {% if maintenance_request.status == "approved" %}
             <section class="record-section">
-                <h2 class="h5">Authorized work</h2>
+                <h2 class="h5">Repair assignment</h2>
                 {% if work_order %}
-                    <p>WO-{{ work_order.reference }} is <strong>{{ work_order.get_status_display }}</strong>.</p>
+
+
+                    <dl class="row my-3">
+                        <dt class="col-sm-4">Technician</dt><dd class="col-sm-8">{{ work_order.assigned_technician.username|default:"Awaiting assignment" }}</dd>
+                        <dt class="col-sm-4">Official priority</dt><dd class="col-sm-8">{{ work_order.get_priority_display }}</dd>
+                        <dt class="col-sm-4">Due time</dt><dd class="col-sm-8">{{ work_order.due_at|date:"j M Y, H:i T" }}</dd>
+                    </dl>
                     <div class="d-flex gap-2 flex-wrap">
-                        {% if user.software_role != "requester" %}<a class="btn btn-outline-primary" href="{{ work_order.get_absolute_url }}">View Work Order</a>{% endif %}
+                        {% if user.software_role != "requester" %}<a class="btn btn-outline-primary" href="{{ work_order.get_absolute_url }}">View repair progress</a>{% endif %}
                         <a class="btn btn-outline-primary" href="{% url 'maintenance:work-order-history' work_order.reference %}">Maintenance History</a>
-                        {% if user.software_role == "requester" and work_order.status == "verification_pending" %}<a class="btn btn-success" href="{% url 'maintenance:work-order-verify' work_order.reference %}">Verify Resolution</a>{% endif %}
+
                     </div>
                 {% elif can_create_work_order %}
-                    <p>No Work Order exists. Creation is a separate accountable coordinator action.</p>
-                    <a class="btn btn-primary align-self-start" href="{% url 'maintenance:work-order-create' maintenance_request.reference %}">Create Work Order</a>
+                    <p>Set up the repair so you can assign a technician.</p>
+                    <a class="btn btn-primary align-self-start" href="{% url 'maintenance:work-order-create' maintenance_request.reference %}">Create Repair</a>
                 {% else %}
-                    <p class="text-body-secondary mb-0">No Work Order exists yet.</p>
+                    <p class="text-body-secondary mb-0">Waiting for the coordinator to arrange the repair.</p>
                 {% endif %}
             </section>
+        {% endif %}
+        {% if work_order %}
+            {% include "maintenance/repair_evidence.html" %}
+            {% include "maintenance/repair_timeline.html" %}
         {% endif %}
     </div>
 
@@ -94,7 +103,7 @@
                 <div class="card-body">
                     <h2 class="h5">Approve & Assign Technician</h2>
                     <p class="text-body-secondary small">Approve request and immediately assign an eligible technician.</p>
-                    <form method="post" action="{% url 'maintenance:request-approve-and-assign' maintenance_request.reference %}">
+                    <form id="review" method="post" action="{% url 'maintenance:request-approve-and-assign' maintenance_request.reference %}">
                         {% csrf_token %}
                         {% if approve_assign_form.non_field_errors %}
                             <div class="alert alert-danger p-2 small mb-3">
@@ -129,14 +138,14 @@
 
             <section class="record-aside">
                 <div class="card-body">
-                    <h2 class="h5">Reject Request</h2>
+                    <h2 class="h5">Reject issue</h2>
                     <form method="post" action="{% url 'maintenance:request-reject' maintenance_request.reference %}">
                         {% csrf_token %}
                         <div class="mb-3">
                             <label class="form-label" for="{{ reject_form.rejection_reason.id_for_label }}">Rejection reason</label>
                             {{ reject_form.rejection_reason }}
                         </div>
-                        <button class="btn btn-outline-danger w-100" type="submit">Reject Request</button>
+                        <button class="btn btn-outline-danger w-100" type="submit">Reject issue</button>
                     </form>
                 </div>
             </section>
@@ -150,7 +159,7 @@
                             <label class="form-label" for="{{ reject_form.rejection_reason.id_for_label }}">Rejection reason</label>
                             {{ reject_form.rejection_reason }}
                         </div>
-                        <button class="btn btn-outline-danger w-100" type="submit">Reject request</button>
+                        <button class="btn btn-outline-danger w-100" type="submit">Reject issue</button>
                     </form>
                 </div>
             </section>

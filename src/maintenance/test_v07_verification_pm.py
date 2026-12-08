@@ -304,6 +304,12 @@ class VerificationAndReopeningTests(TechnicianWorkflowTestBase):
         self.assertContains(response, "Attempt #1")
         self.assertContains(response, "Not Fixed")
         self.assertContains(response, attempt.resolution_summary)
+        self.assertContains(response, work_order.maintenance_request.get_absolute_url())
+
+        self.client.force_login(self.technician)
+        technician_history = self.client.get(history_url)
+        self.assertContains(technician_history, work_order.get_absolute_url())
+        self.assertNotContains(technician_history, work_order.maintenance_request.get_absolute_url())
 
         other_requester = User.objects.create_user(
             username="history-other-requester",

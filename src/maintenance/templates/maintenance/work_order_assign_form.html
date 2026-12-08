@@ -1,22 +1,22 @@
 {% extends "base.html" %}
 
-{% block title %}Assign Work Order | CampusCare{% endblock %}
+{% block title %}Assign Repair | CampusCare{% endblock %}
 
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-lg-7">
         <header class="page-header">
             <div>
-                <div class="page-header__eyebrow">Work Order assignment</div>
+                <div class="page-header__eyebrow">Repair assignment</div>
                 <h1>Assign Technician</h1>
                 <p class="text-body-secondary mb-0">WO-{{ work_order.reference }}</p>
             </div>
-            <a class="btn btn-outline-secondary" href="{{ work_order.get_absolute_url }}">Back to Work Order</a>
+            <a class="btn btn-outline-secondary" href="{{ work_order.get_absolute_url }}">Back to Repair</a>
         </header>
         <form method="post" class="card card-body shadow-sm" novalidate>
             {% csrf_token %}
             {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
-            <p>Only active Maintenance Technicians with a current assignment and active exact-Facility binding are listed.</p>
+            <p>Only active Maintenance Technicians with a current assignment and active exact-Location binding are listed.</p>
             {% for field in form %}
                 <div class="mb-3">
                     <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
@@ -27,7 +27,7 @@
             {% if form.technician.field.queryset.exists %}
                 <button class="btn btn-primary align-self-start" type="submit">Assign Technician</button>
             {% else %}
-                <div class="alert alert-warning mb-0">No eligible Technician is currently configured for this Facility.</div>
+                <div class="alert alert-warning mb-0">No eligible Technician is currently configured for this Location.</div>
             {% endif %}
         </form>
     </div>

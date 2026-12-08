@@ -48,6 +48,7 @@ from .models import (
     WorkOrderResolutionAttempt,
     WorkOrderResolutionEvidence,
 )
+from .status_guide import ISSUE_FILTERS, issue_filter
 from .permissions import (
     CoordinatorRequiredMixin,
     MaintenanceRequestAccessMixin,
@@ -69,6 +70,11 @@ from .permissions import (
 )
 
 
+def reference_query(query, prefix):
+    identifier = query[len(prefix):] if query.upper().startswith(prefix) else query
+    return identifier or query
+
+
 def validation_message(error):
     return " ".join(error.messages)
 
@@ -84,7 +90,7 @@ class MaintenanceRequestListView(MaintenanceRequestAccessMixin, ListView):
 
     def get_queryset(self):
         queryset = self.authorized_queryset().select_related(
-            "requester", "facility", "asset", "category", "reviewed_by"
+            "requester", "facility", "asset", "category", "reviewed_by", "work_order"
         )
         query = self.request.GET.get("q", "").strip()
         status = self.request.GET.get("status", "").strip()
@@ -94,16 +100,11 @@ class MaintenanceRequestListView(MaintenanceRequestAccessMixin, ListView):
 
         if query:
             queryset = queryset.filter(
-                Q(reference__icontains=query)
+                Q(reference__icontains=reference_query(query, "MR-"))
                 | Q(title__icontains=query)
                 | Q(requester__username__icontains=query)
             )
-        if status == "awaiting_review":
-            queryset = queryset.filter(status__in=(MaintenanceRequest.Status.SUBMITTED, MaintenanceRequest.Status.UNDER_REVIEW))
-        elif status == "closed":
-            queryset = queryset.filter(work_order__status=WorkOrder.Status.CLOSED)
-        elif status in MaintenanceRequest.Status.values:
-            queryset = queryset.filter(status=status)
+        queryset = issue_filter(queryset, status)
         if facility:
             queryset = queryset.filter(facility__code=facility)
         if category.isdigit():
@@ -115,7 +116,9 @@ class MaintenanceRequestListView(MaintenanceRequestAccessMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         authorized = self.authorized_queryset()
-        context["request_statuses"] = [("awaiting_review", "Awaiting review"), ("closed", "Verified closed"), *MaintenanceRequest.Status.choices]
+        context["request_statuses"] = ISSUE_FILTERS
+        if self.request.user.software_role == User.SoftwareRole.REQUESTER:
+            context["request_statuses"] = (("your_action", "Needs your action"), *ISSUE_FILTERS)
         context["facility_options"] = Facility.objects.filter(
             maintenance_requests__in=authorized
         ).distinct()
@@ -164,6 +167,11 @@ class MaintenanceRequestDetailView(MaintenanceRequestAccessMixin, DetailView):
             User.SoftwareRole.ADMINISTRATOR,
         }:
             context["work_order"] = getattr(self.object, "work_order", None)
+        if context["work_order"]:
+            order = context["work_order"]
+            context["can_verify"] = can_verify_as_requester(self.request.user, order)
+            context["can_assign_existing"] = can_assign_work_order(self.request.user, order)
+            context["timeline"] = repair_timeline(order)
         context["can_create_work_order"] = can_create_work_order(
             self.request.user, self.object
         )
@@ -212,9 +220,7 @@ class MaintenanceRequestCreateView(RequesterRequiredMixin, CreateView):
 
     def form_valid(self, form):
         evidence = form.cleaned_data.get("evidence")
-        duplicate_confirmed = bool(
-            form.cleaned_data.get("asset") and form.cleaned_data.get("confirm_duplicate")
-        )
+        duplicate_confirmed = getattr(form, "has_duplicate", False) and form.cleaned_data.get("confirm_duplicate")
         try:
             with transaction.atomic():
                 self.object = form.save(commit=False)
@@ -240,7 +246,7 @@ class MaintenanceRequestCreateView(RequesterRequiredMixin, CreateView):
                 self.request,
                 "An active request already exists for this Asset; this additional request was recorded.",
             )
-        messages.success(self.request, "Maintenance Request submitted for review.")
+        messages.success(self.request, "Issue submitted for review.")
         return redirect(self.object)
 
 
@@ -273,7 +279,7 @@ class StartReviewView(ReviewActionView):
 class ApproveRequestView(ReviewActionView):
     action = "approve"
     success_message = (
-        "Request approved as eligible for future Work Order creation; no Work Order was created."
+        "Issue approved. Set up the repair and choose a technician."
     )
 
 
@@ -298,7 +304,7 @@ class RejectRequestView(CoordinatorRequiredMixin, View):
         except ValidationError as error:
             messages.error(request, validation_message(error))
         else:
-            messages.success(request, "Request rejected with a recorded reason.")
+            messages.success(request, "Issue rejected. The requester can read your reason.")
         return redirect("maintenance:request-detail", reference=reference)
 
 
@@ -413,7 +419,7 @@ class ApproveAndAssignView(CoordinatorRequiredMixin, View):
 
         messages.success(
             request,
-            f"Request approved and Work Order assigned to {technician.get_full_name() or technician.username}.",
+            f"Issue approved and assigned to {technician.get_full_name() or technician.username}.",
         )
         return redirect(work_order)
 
@@ -451,7 +457,7 @@ class MaintenanceCategoryCreateView(AdministratorRequiredMixin, CreateView):
     success_url = reverse_lazy("maintenance:category-list")
 
     def form_valid(self, form):
-        messages.success(self.request, "Maintenance category created.")
+        messages.success(self.request, "Issue category created.")
         return super().form_valid(form)
 
 
@@ -462,7 +468,7 @@ class MaintenanceCategoryUpdateView(AdministratorRequiredMixin, UpdateView):
     success_url = reverse_lazy("maintenance:category-list")
 
     def form_valid(self, form):
-        messages.success(self.request, "Maintenance category updated.")
+        messages.success(self.request, "Issue category updated.")
         return super().form_valid(form)
 
 
@@ -471,10 +477,10 @@ class MaintenanceCategoryToggleActiveView(AdministratorRequiredMixin, View):
         category = get_object_or_404(MaintenanceCategory, pk=pk)
         if category.is_active:
             category.deactivate()
-            messages.success(request, "Maintenance category deactivated.")
+            messages.success(request, "Issue category deactivated.")
         else:
             category.activate()
-            messages.success(request, "Maintenance category activated.")
+            messages.success(request, "Issue category activated.")
         return redirect("maintenance:category-list")
 
 
@@ -507,8 +513,8 @@ class WorkOrderListView(WorkOrderAccessMixin, ListView):
 
         if query:
             queryset = queryset.filter(
-                Q(reference__icontains=query)
-                | Q(maintenance_request__reference__icontains=query)
+                Q(reference__icontains=reference_query(query, "WO-"))
+                | Q(maintenance_request__reference__icontains=reference_query(query, "MR-"))
                 | Q(maintenance_request__title__icontains=query)
             )
         if status == "active":
@@ -534,7 +540,10 @@ class WorkOrderListView(WorkOrderAccessMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         authorized = self.authorized_queryset()
-        context["work_order_statuses"] = [("active", "Active work orders"), *WorkOrder.Status.choices]
+        context["work_order_statuses"] = [("active", "Active repairs"), *[
+            (value, {"open": "Awaiting assignment", "verification_pending": "Needs Verification"}.get(value, label))
+            for value, label in WorkOrder.Status.choices
+        ]]
         context["work_order_priorities"] = WorkOrder.Priority.choices
         context["facility_options"] = Facility.objects.filter(
             maintenance_requests__work_order__in=authorized
@@ -551,6 +560,34 @@ class WorkOrderListView(WorkOrderAccessMixin, ListView):
             == User.SoftwareRole.MAINTENANCE_TECHNICIAN
         )
         return context
+
+
+def repair_timeline(order):
+    """Merge recorded transitions with retained milestones from older orders."""
+    entries = []
+    recorded = set()
+    for event in order.events.select_related("actor"):
+        recorded.add((event.event_type, event.occurred_at))
+        entries.append((event.occurred_at, event.get_event_type_display(), event.actor, event.note))
+
+    def milestone(kind, when, actor, note=""):
+        if when and (kind, when) not in recorded:
+            entries.append((when, kind.label, actor, note))
+
+    kind = WorkOrderEvent.EventType
+    milestone(kind.CREATED, order.created_at, order.created_by)
+    milestone(kind.ASSIGNED, order.assigned_at, order.assigned_by)
+    milestone(kind.STARTED, order.started_at, order.assigned_technician)
+    milestone(kind.HELD, order.held_at, order.assigned_technician, order.hold_reason)
+    for note in order.maintenance_notes.all():
+        entries.append((note.created_at, "Progress note", note.technician, note.note))
+    for attempt in order.resolution_attempts.all():
+        milestone(kind.RESOLUTION_SUBMITTED, attempt.submitted_at, attempt.submitted_by, attempt.resolution_summary)
+        decision = getattr(attempt, "verification", None)
+        if decision:
+            outcome = kind.CLOSED if decision.outcome == "fixed" else kind.REOPENED
+            milestone(outcome, decision.verified_at, decision.verifier, decision.comment)
+    return sorted(entries, key=lambda entry: entry[0])
 
 
 class WorkOrderDetailView(WorkOrderAccessMixin, DetailView):
@@ -572,13 +609,15 @@ class WorkOrderDetailView(WorkOrderAccessMixin, DetailView):
             "assigned_by",
             "resolution_submitted_by",
         ).prefetch_related(
-            "maintenance_notes",
+            "maintenance_notes__technician",
             "resolution_attempts__evidence",
-            "resolution_attempts__verification",
+            "resolution_attempts__verification__verifier",
+            "resolution_attempts__submitted_by",
         )
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        context["timeline"] = repair_timeline(self.object)
         context["can_assign"] = can_assign_work_order(
             self.request.user, self.object
         )
@@ -625,7 +664,7 @@ class WorkOrderCreateView(CoordinatorRequiredMixin, View):
             maintenance_request=maintenance_request
         ).first()
         if existing:
-            messages.info(request, "This request already has a Work Order.")
+            messages.info(request, "This issue already has a repair.")
             return redirect(existing)
         return self.render_form(maintenance_request, WorkOrderCreateForm())
 
@@ -644,7 +683,7 @@ class WorkOrderCreateView(CoordinatorRequiredMixin, View):
                     maintenance_request=maintenance_request
                 ).first()
                 if existing:
-                    messages.info(request, "This request already has a Work Order.")
+                    messages.info(request, "This issue already has a repair.")
                     return redirect(existing)
                 work_order = WorkOrder(
                     maintenance_request=maintenance_request,
@@ -667,7 +706,7 @@ class WorkOrderCreateView(CoordinatorRequiredMixin, View):
                 maintenance_request=maintenance_request
             ).first()
             if existing:
-                messages.info(request, "This request already has a Work Order.")
+                messages.info(request, "This issue already has a repair.")
                 return redirect(existing)
             raise
         except ValidationError as error:
@@ -704,7 +743,7 @@ class WorkOrderAssignView(CoordinatorRequiredMixin, View):
     def get(self, request, reference):
         work_order = self.get_work_order(reference)
         if not can_assign_work_order(request.user, work_order):
-            messages.info(request, "This Work Order is no longer assignable.")
+            messages.info(request, "This repair is no longer available for assignment.")
             return redirect(work_order)
         return self.render_form(
             work_order, WorkOrderAssignmentForm(work_order=work_order)
@@ -714,7 +753,7 @@ class WorkOrderAssignView(CoordinatorRequiredMixin, View):
         with transaction.atomic():
             work_order = self.get_work_order(reference, lock=True)
             if not can_assign_work_order(request.user, work_order):
-                messages.error(request, "This Work Order is no longer assignable.")
+                messages.error(request, "This repair is no longer available for assignment.")
                 return redirect(work_order)
             form = WorkOrderAssignmentForm(
                 request.POST, work_order=work_order
@@ -727,7 +766,7 @@ class WorkOrderAssignView(CoordinatorRequiredMixin, View):
                 form.add_error(None, validation_message(error))
                 return self.render_form(work_order, form)
 
-        messages.success(request, "Eligible Maintenance Technician assigned.")
+        messages.success(request, "Technician assigned.")
         return redirect(work_order)
 
 
@@ -862,7 +901,7 @@ class WorkOrderHoldView(TechnicianWorkOrderMixin, View):
         except ValidationError as error:
             form.add_error(None, validation_message(error))
             return self.render_form(work_order, form)
-        messages.success(request, "Work Order placed On Hold with a recorded reason.")
+        messages.success(request, "Repair placed on hold.")
         return redirect(work_order)
 
 
@@ -935,7 +974,7 @@ class WorkOrderResolutionView(TechnicianWorkOrderMixin, View):
 
         messages.success(
             request,
-            "Resolution submitted. The Work Order is awaiting verification.",
+            "Repair submitted for requester verification.",
         )
         return redirect(work_order)
 
@@ -1006,7 +1045,7 @@ class WorkOrderVerificationView(RequesterRequiredMixin, View):
     def get(self, request, reference):
         work_order = self.get_work_order(reference)
         if not can_verify_as_requester(request.user, work_order):
-            messages.error(request, "This Work Order is not awaiting your verification.")
+            messages.error(request, "This repair is not awaiting your verification.")
             return redirect(work_order.maintenance_request)
         return self.render_form(work_order)
 
@@ -1032,7 +1071,7 @@ class WorkOrderVerificationView(RequesterRequiredMixin, View):
                 else "This resolution has already been verified.",
             )
             return self.render_form(work_order, form)
-        messages.success(request, "Verification recorded with Work Order accountability.")
+        messages.success(request, "Your verification decision has been recorded.")
         return redirect(work_order.maintenance_request)
 
 

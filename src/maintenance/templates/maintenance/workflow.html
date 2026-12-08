@@ -1,0 +1,11 @@
+<section class="issue-progress" aria-label="Repair progress">
+    <ol class="issue-steps">
+        {% for stage in stages %}<li class="{% if state and forloop.counter0 < state.index %}done{% elif state and state.exception != "Rejected" and forloop.counter0 == state.index %}current{% endif %}" {% if state and state.exception != "Rejected" and forloop.counter0 == state.index %}aria-current="step"{% endif %}>
+            <span class="step-mark" aria-hidden="true">{% if state and forloop.counter0 < state.index %}✓{% else %}{{ forloop.counter }}{% endif %}</span>
+            <span>{% if state and forloop.counter0 < state.index %}<span class="visually-hidden">Completed · </span>{% endif %}{{ stage }}</span>
+        </li>{% endfor %}
+    </ol>
+    {% if state %}<div class="step-next">{% if state.exception %}<span class="badge text-bg-{{ state.tone }}">{{ state.exception }}</span>{% endif %}
+        <strong>{{ state.actor }}</strong> · {{ state.hint }}
+        {% if order.is_overdue %}<span class="badge text-bg-danger">Overdue</span> <small>Due {{ order.due_at|date:"j M Y, H:i" }} · {{ order.due_at|timesince }} past due</small>{% endif %}</div>{% endif %}
+</section>

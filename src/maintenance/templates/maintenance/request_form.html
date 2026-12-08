@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}Report an Issue | CampusCare{% endblock %}
 
@@ -7,38 +8,42 @@
     <div class="col-lg-8">
         <header class="page-header">
             <div>
-                <div class="page-header__eyebrow">New issue report</div>
-                <h1>Report a maintenance issue</h1>
-                <p class="text-body-secondary mb-0">The report starts as Submitted and does not create authorized maintenance work.</p>
+                <h1>Report an issue</h1>
+                <p>A coordinator will review your report and arrange the repair.</p>
             </div>
             <a class="btn btn-outline-secondary" href="{% url 'maintenance:request-list' %}">Back</a>
         </header>
         <form method="post" enctype="multipart/form-data" class="card card-body shadow-sm" novalidate>
             {% csrf_token %}
             {% if form.non_field_errors %}
-                <div class="alert alert-warning">{{ form.non_field_errors }}</div>
+                <div class="alert alert-warning" role="alert">
+                    {{ form.non_field_errors }}
+                    {% if form.visible_duplicate %}<a class="alert-link" href="{{ form.visible_duplicate.get_absolute_url }}">View your existing request</a>{% endif %}
+                </div>
             {% endif %}
             {% for field in form %}
                 {% if field.is_hidden %}{{ field }}{{ field.errors }}
                 {% elif field.name == "confirm_duplicate" %}
-                    <div class="form-check mb-3">
+                    {% if form.has_duplicate %}<div class="form-check mb-3">
                         {{ field }}
                         <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
                         {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
                         {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
-                    </div>
+                    </div>{% endif %}
                 {% else %}
+                    {% if field.name == "facility" %}<h2 class="form-section-title">Where is the problem?</h2>{% elif field.name == "category" %}<h2 class="form-section-title">Describe the problem</h2>{% elif field.name == "requester_urgency" %}<h2 class="form-section-title">Urgency and photo</h2>{% endif %}
                     <div class="mb-3">
                         <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}</label>
                         {{ field }}
-                        {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+                        {% if field.help_text %}<div class="form-text" {% if field.name == "asset" %}id="asset-guidance" aria-live="polite"{% else %}id="{{ field.auto_id }}_helptext"{% endif %}>{{ field.help_text }}</div>{% endif %}
                         {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
                     </div>
                 {% endif %}
             {% endfor %}
-            <p class="small text-body-secondary">Fields marked with an asterisk are required. Review the selected Facility and Asset before submitting.</p>
-            <button class="btn btn-primary align-self-start" type="submit">Submit maintenance request</button>
+            <button class="btn btn-primary align-self-start" type="submit">Submit issue</button>
         </form>
     </div>
 </div>
 {% endblock %}
+
+{% block extra_js %}<script src="{% static 'js/request-assets.js' %}"></script>{% endblock %}

@@ -28,19 +28,15 @@
                         <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'dashboard' %}">Dashboard</a></li>
                         {% if user.software_role == "requester" %}
                             <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'request-create' %}active{% endif %}" href="{% url 'maintenance:request-create' %}">Report issue</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'request-list' %}active{% endif %}" href="{% url 'maintenance:request-list' %}">My requests</a></li>
+                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'request-list' %}active{% endif %}" href="{% url 'maintenance:request-list' %}">My issues</a></li>
                         {% elif user.software_role == "facility_coordinator" %}
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'request-list' %}active{% endif %}" href="{% url 'maintenance:request-list' %}">Requests</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'work-order-list' %}active{% endif %}" href="{% url 'maintenance:work-order-list' %}">Work orders</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'facility-list' %}active{% endif %}" href="{% url 'facilities:facility-list' %}">Facilities</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'asset-list' %}active{% endif %}" href="{% url 'facilities:asset-list' %}">Assets</a></li>
+                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'request-list' %}active{% endif %}" href="{% url 'maintenance:request-list' %}">Issues</a></li>
                         {% elif user.software_role == "maintenance_technician" %}
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'work-order-list' %}active{% endif %}" href="{% url 'maintenance:work-order-list' %}">My work</a></li>
+                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'work-order-list' %}active{% endif %}" href="{% url 'maintenance:work-order-list' %}">My jobs</a></li>
                         {% elif user.software_role == "administrator" %}
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'request-list' %}active{% endif %}" href="{% url 'maintenance:request-list' %}">Requests</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'work-order-list' %}active{% endif %}" href="{% url 'maintenance:work-order-list' %}">Work orders</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'facility-list' %}active{% endif %}" href="{% url 'facilities:facility-list' %}">Facilities</a></li>
-                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'asset-list' %}active{% endif %}" href="{% url 'facilities:asset-list' %}">Assets</a></li>
+                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'request-list' %}active{% endif %}" href="{% url 'maintenance:request-list' %}">Issues</a></li>
+                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'facility-list' %}active{% endif %}" href="{% url 'facilities:facility-list' %}">Locations</a></li>
+                            <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'asset-list' %}active{% endif %}" href="{% url 'facilities:asset-list' %}">Equipment</a></li>
                             <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'user-list' %}active{% endif %}" href="{% url 'accounts:user-list' %}">Users</a></li>
                         {% endif %}
                     </ul>
@@ -48,7 +44,7 @@
                         <div class="dropdown">
                             <button class="profile-trigger dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Open account menu for {{ user.get_full_name|default:user.username }}">
                                 <span class="identity-avatar">{{ user.username|first|upper }}</span>
-                                <span class="identity-copy"><strong>{{ user.get_full_name|default:user.username }}</strong><small>{{ user.get_software_role_display }}</small></span>
+                                <span class="identity-copy"><strong>{{ user.get_full_name|default:user.username }}</strong><small>{{ user.role_label }}</small></span>
                                 <span class="identity-mobile-label">Account menu</span>
                             </button>
                             <ul class="dropdown-menu dropdown-menu-end">
@@ -58,10 +54,10 @@
                                     <li><hr class="dropdown-divider"></li>
                                     <li><span class="dropdown-header">Administration</span></li>
                                     <li><a class="dropdown-item" href="{% url 'accounts:user-list' %}">Users</a></li>
-                                    <li><a class="dropdown-item" href="{% url 'accounts:responsibility-list' %}">Responsibilities</a></li>
-                                    <li><a class="dropdown-item" href="{% url 'facilities:binding-list' %}">Scope bindings</a></li>
-                                    <li><a class="dropdown-item" href="{% url 'facilities:category-list' %}">Asset categories</a></li>
-                                    <li><a class="dropdown-item" href="{% url 'maintenance:category-list' %}">Maintenance categories</a></li>
+                                    <li><a class="dropdown-item" href="{% url 'accounts:responsibility-list' %}">Staff Assignments</a></li>
+                                    <li><a class="dropdown-item" href="{% url 'facilities:binding-list' %}">Location Coverage</a></li>
+                                    <li><a class="dropdown-item" href="{% url 'facilities:category-list' %}">Equipment categories</a></li>
+                                    <li><a class="dropdown-item" href="{% url 'maintenance:category-list' %}">Issue categories</a></li>
                                 {% endif %}
                                 <li><hr class="dropdown-divider"></li>
                                 <li><form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="dropdown-item" type="submit">Sign out</button></form></li>
@@ -86,7 +82,7 @@
         </div>
     </main>
 
-    <footer class="app-footer"><div class="cc-container"><span>CampusCare · University facility maintenance</span>{% if user.is_authenticated %}<a href="{% url 'help' %}">Help &amp; guide</a>{% endif %}</div></footer>
+    <footer class="app-footer"><div class="cc-container"><span>CampusCare · RUET campus maintenance{% if is_ruet_demo %} · Demonstration{% endif %}</span>{% if user.is_authenticated %}<a href="{% url 'help' %}">Help &amp; guide</a>{% endif %}</div></footer>
     <script src="{% static 'vendor/bootstrap/js/bootstrap.bundle.min.js' %}"></script>
     {% block extra_js %}{% endblock %}
 </body>

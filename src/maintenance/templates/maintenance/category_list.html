@@ -4,7 +4,7 @@
 
 {% block content %}
 <header class="page-header">
-    <div><div class="page-header__eyebrow">Issue configuration</div><h1>Maintenance Categories</h1><p>Maintain clear classifications used during request submission and preventive planning.</p></div>
+    <div><div class="page-header__eyebrow">Issue configuration</div><h1>Maintenance Categories</h1><p>Group reports by the type of fault, such as a leak or an electrical problem.</p></div>
     <a class="btn btn-primary" href="{% url 'maintenance:category-create' %}">Create category</a>
 </header>
 <div class="card shadow-sm">
@@ -21,7 +21,7 @@
                             <form class="d-inline" method="post" action="{% url 'maintenance:category-toggle-active' category.pk %}">{% csrf_token %}<button class="btn btn-sm btn-outline-secondary" type="submit">{% if category.is_active %}Deactivate{% else %}Activate{% endif %}</button></form>
                         </td>
                     </tr>
-                {% empty %}<tr><td colspan="5" class="empty-state">No maintenance categories are configured.</td></tr>{% endfor %}
+                {% empty %}<tr><td colspan="5" class="empty-state">No issue categories are configured.</td></tr>{% endfor %}
             </tbody>
         </table>
     </div>

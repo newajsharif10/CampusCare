@@ -44,6 +44,14 @@ class User(AbstractUser):
         ]
 
     @property
+    def role_label(self):
+        return {
+            self.SoftwareRole.FACILITY_COORDINATOR: "Coordinator",
+            self.SoftwareRole.MAINTENANCE_TECHNICIAN: "Technician",
+            self.SoftwareRole.ADMINISTRATOR: "Administrator",
+        }.get(self.software_role, self.get_software_role_display())
+
+    @property
     def is_campuscare_administrator(self):
         return self.software_role == self.SoftwareRole.ADMINISTRATOR
 

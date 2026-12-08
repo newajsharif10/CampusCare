@@ -156,6 +156,8 @@ class Command(BaseCommand):
             ("ELECTRICAL", "Electrical Power & Distribution"),
             ("NETWORKING", "Campus Network & Computing Infrastructure"),
             ("PLUMBING", "Water Supply & Plumbing"),
+            ("BUILDING", "Building repairs"), ("FURNITURE", "Furniture"),
+            ("CLEANING", "Cleaning and sanitation"), ("OTHER", "Other issue"),
             ("AUDIO_VISUAL", "Laboratory Audio-Visual & Multimedia"),
         ]:
             cat, _ = self._registry_record(MaintenanceCategory,
@@ -169,6 +171,8 @@ class Command(BaseCommand):
             ("GEN", "Generators & Substation Equipment"),
             ("NET", "Network Switches & Routers"),
             ("PUMP", "Water Pumps & Tanks"),
+            ("FAN", "Fans"), ("COMPUTER", "Computers"), ("MONITOR", "Monitors"),
+            ("FILTER", "Water Filters"), ("LIGHT", "Lighting"),
             ("PROJ", "Projectors & Classroom Displays"),
         ]:
             cat, _ = self._registry_record(AssetCategory,
@@ -176,134 +180,120 @@ class Command(BaseCommand):
             )
             a_categories[code] = cat
 
+        descriptions = {
+            "BUILDING": "Damage to doors, windows, walls or floors.",
+            "FURNITURE": "Broken seating, desks or other furniture.",
+            "CLEANING": "Cleaning and sanitation in shared spaces.",
+            "OTHER": "A campus maintenance issue outside the listed categories.",
+            "HVAC": "Cooling, ventilation and air-conditioning faults.",
+            "ELECTRICAL": "Power, lighting, sockets and electrical supply faults.",
+            "NETWORKING": "Connectivity and campus networking faults.",
+            "PLUMBING": "Leaks, drains, pumps and water supply problems.",
+            "AUDIO_VISUAL": "Projection, display and classroom audio faults.",
+            "FAN": "Air circulation equipment.", "COMPUTER": "Teaching and office computers.",
+            "MONITOR": "Computer displays.", "FILTER": "Drinking water filtration equipment.",
+            "LIGHT": "Installed lighting fixtures.",
+            "AC": "Cooling and air-conditioning units.",
+            "GEN": "Backup power and electrical distribution equipment.",
+            "NET": "Equipment that routes or switches network traffic.",
+            "PUMP": "Equipment that stores or moves water.",
+            "PROJ": "Equipment used to display teaching or presentation material.",
+        }
+        for category in (*m_categories.values(), *a_categories.values()):
+            if not category.description:
+                category.description = descriptions[category.code]
+                category.save(update_fields=["description"])
+
         return {"maintenance_categories": m_categories, "asset_categories": a_categories}
 
     def _seed_facilities(self):
-        """Idempotently seed RUET facility hierarchy."""
+        """Use stable codes so upgrades retain every referencing asset and job."""
+        kind = Facility.FacilityType
+        # Source and verification details are in docs/academic/RUET_Registry.md.
+        rows = [
+            ("RUET-CSE", "Academic Building-1 (CSE Building)", kind.ACADEMIC_BUILDING, None),
+            ("RUET-ECE", "Electrical & Computer Engineering Department", kind.OFFICE, "RUET-CSE"),
+            ("RUET-HALL-SI", "Shahid Shahidul Islam Hall", kind.RESIDENTIAL_HALL, None),
+            ("RUET-HALL-AH", "Shahid Abdul Hamid Hall", kind.RESIDENTIAL_HALL, None),
+            ("RUET-HALL-SEL", "Shahid Lt. Selim Hall", kind.RESIDENTIAL_HALL, None),
+            ("RUET-HALL-ZIA", "Shahid President Ziaur Rahman Hall", kind.RESIDENTIAL_HALL, None),
+            ("RUET-HALL-FAZ", "Sher-e-Bangla A K Fazlul Huq Hall", kind.RESIDENTIAL_HALL, None),
+            ("RUET-HALL-TIN", "Tin Shed Hall (Extension)", kind.RESIDENTIAL_HALL, None),
+            ("RUET-AUD", "Central Auditorium", kind.COMMON_AREA, None),
+            ("RUET-CAFE", "Cafeteria", kind.COMMON_AREA, None),
+            ("RUET-MOSQUE", "Central Mosque", kind.COMMON_AREA, None),
+            ("RUET-LIB", "Central Library", kind.ACADEMIC_BUILDING, None),
+            ("RUET-ADMIN", "Administration Building", kind.ADMINISTRATIVE_BUILDING, None),
+            ("RUET-MED", "Medical Centre", kind.OTHER, None),
+            ("RUET-SUBSTATION", "Electrical substation (demo location)", kind.SERVICE_AREA, None),
+        ]
+        labs = [
+            ("SE", "Software Lab (SW Lab)"),
+            ("NET", "Network Lab (NW Lab)"),
+            ("HPCL", "High-Performance Computing Lab (HPCL)"),
+            ("PG", "Postgraduate Lab (PG Lab)"),
+            ("OS", "Operating System Lab (OS Lab)"),
+            ("HW", "Hardware Lab (HW Lab)"),
+            ("ACL", "Algorithm and Computational Lab (ACL)"),
+            ("MOBILE", "Mobile Games and Apps Development Lab"),
+        ]
+        rows.extend((f"RUET-CSE-LAB-{suffix}", name, kind.LABORATORY, "RUET-CSE") for suffix, name in labs)
+
+        # Match the earlier seed's identity and structure before upgrading it.
+        legacy = {
+            "RUET-CSE": ("Dr. Q.K. Ahmad Bhaban (CSE Building)", "Main Academic Area, West Campus"),
+            "RUET-ECE": ("ECE Building", "Academic Complex, North Campus"),
+            "RUET-CSE-LAB-SE": ("Software Engineering Lab", "Room 304, 3rd Floor, Dr. Q.K. Ahmad Bhaban"),
+            "RUET-CSE-LAB-NET": ("Network and Systems Lab", "Room 306, 3rd Floor, Dr. Q.K. Ahmad Bhaban"),
+            "RUET-HALL-SI": ("Shahid Shohidul Islam Hall", "Residential Complex, East Campus"),
+            "RUET-HALL-AH": ("Shahid Abdul Hamid Hall", "Residential Complex, East Campus"),
+            "RUET-LIB": ("Central Library", "Central Campus Quadrangle"),
+            "RUET-ADMIN": ("Administrative Building", "Administrative Plaza"),
+            "RUET-MED": ("RUET Medical Center", "Near Main Gate"),
+            "RUET-SUBSTATION": ("Central Electrical Substation", "Utility Sector, South Campus"),
+        }
+        self.upgrading_demo = MaintenanceRequest.objects.filter(
+            reference=uuid5(NAMESPACE_URL, "campuscare:ruet-demo:scenario:1"),
+            submission_key=uuid5(NAMESPACE_URL, "campuscare:ruet-demo:submission:1"),
+            requester__demo_identity=uuid5(NAMESPACE_URL, "campuscare:ruet-demo:user:ruet_student"),
+        ).exists()
         facilities = {}
-
-        # Academic Buildings
-        cse_bhaban, _ = self._registry_record(Facility,
-            code="RUET-CSE",
-            defaults={
-                "name": "Dr. Q.K. Ahmad Bhaban (CSE Building)",
-                "facility_type": Facility.FacilityType.ACADEMIC_BUILDING,
-                "location_notes": "Main Academic Area, West Campus",
-                "is_active": True,
-            },
-        )
-        facilities["RUET-CSE"] = cse_bhaban
-
-        se_lab, _ = self._registry_record(Facility,
-            code="RUET-CSE-LAB-SE",
-            defaults={
-                "name": "Software Engineering Lab",
-                "facility_type": Facility.FacilityType.LABORATORY,
-                "parent": cse_bhaban,
-                "location_notes": "Room 304, 3rd Floor, Dr. Q.K. Ahmad Bhaban",
-                "is_active": True,
-            },
-        )
-        facilities["RUET-CSE-LAB-SE"] = se_lab
-
-        net_lab, _ = self._registry_record(Facility,
-            code="RUET-CSE-LAB-NET",
-            defaults={
-                "name": "Network and Systems Lab",
-                "facility_type": Facility.FacilityType.LABORATORY,
-                "parent": cse_bhaban,
-                "location_notes": "Room 306, 3rd Floor, Dr. Q.K. Ahmad Bhaban",
-                "is_active": True,
-            },
-        )
-        facilities["RUET-CSE-LAB-NET"] = net_lab
-
-        ece_building, _ = self._registry_record(Facility,
-            code="RUET-ECE",
-            defaults={
-                "name": "ECE Building",
-                "facility_type": Facility.FacilityType.ACADEMIC_BUILDING,
-                "location_notes": "Academic Complex, North Campus",
-                "is_active": True,
-            },
-        )
-        facilities["RUET-ECE"] = ece_building
-
-        # Residential Halls
-        hall_si, _ = self._registry_record(Facility,
-            code="RUET-HALL-SI",
-            defaults={
-                "name": "Shahid Shohidul Islam Hall",
-                "facility_type": Facility.FacilityType.RESIDENTIAL_HALL,
-                "location_notes": "Residential Complex, East Campus",
-                "is_active": True,
-            },
-        )
-        facilities["RUET-HALL-SI"] = hall_si
-
-        hall_ah, _ = self._registry_record(Facility,
-            code="RUET-HALL-AH",
-            defaults={
-                "name": "Shahid Abdul Hamid Hall",
-                "facility_type": Facility.FacilityType.RESIDENTIAL_HALL,
-                "location_notes": "Residential Complex, East Campus",
-                "is_active": True,
-            },
-        )
-        facilities["RUET-HALL-AH"] = hall_ah
-
-        # Campus Services & Other
-        library, _ = self._registry_record(Facility,
-            code="RUET-LIB",
-            defaults={
-                "name": "Central Library",
-                "facility_type": Facility.FacilityType.ACADEMIC_BUILDING,
-                "location_notes": "Central Campus Quadrangle",
-                "is_active": True,
-            },
-        )
-        facilities["RUET-LIB"] = library
-
-        admin_bldg, _ = self._registry_record(Facility,
-            code="RUET-ADMIN",
-            defaults={
-                "name": "Administrative Building",
-                "facility_type": Facility.FacilityType.ADMINISTRATIVE_BUILDING,
-                "location_notes": "Administrative Plaza",
-                "is_active": True,
-            },
-        )
-        facilities["RUET-ADMIN"] = admin_bldg
-
-        medical, _ = self._registry_record(Facility,
-            code="RUET-MED",
-            defaults={
-                "name": "RUET Medical Center",
-                "facility_type": Facility.FacilityType.OTHER,
-                "location_notes": "Near Main Gate",
-                "is_active": True,
-            },
-        )
-        facilities["RUET-MED"] = medical
-
-        substation, _ = self._registry_record(Facility,
-            code="RUET-SUBSTATION",
-            defaults={
-                "name": "Central Electrical Substation",
-                "facility_type": Facility.FacilityType.SERVICE_AREA,
-                "location_notes": "Utility Sector, South Campus",
-                "is_active": True,
-            },
-        )
-        facilities["RUET-SUBSTATION"] = substation
-
+        for code, name, facility_type, parent_code in rows:
+            parent = facilities.get(parent_code)
+            notes = "3rd floor" if code == "RUET-ECE" else ""
+            if self.upgrading_demo and code in legacy:
+                old_name, old_notes = legacy[code]
+                old = Facility.objects.select_for_update().filter(
+                    code=code, name=old_name, parent=None if code == "RUET-ECE" else parent,
+                    facility_type=kind.ACADEMIC_BUILDING if code == "RUET-ECE" else facility_type,
+                ).first()
+                if old:
+                    changes = {"name": name, "parent": parent, "facility_type": facility_type}
+                    if old.location_notes == old_notes:
+                        changes["location_notes"] = notes
+                    changed = [key for key, value in changes.items() if getattr(old, key) != value]
+                    if changed:
+                        for key in changed:
+                            setattr(old, key, changes[key])
+                        old.save(update_fields=[*changed, "updated_at"])
+            facilities[code], _ = self._registry_record(Facility, code=code, defaults={
+                "name": name, "facility_type": facility_type, "parent": parent, "location_notes": notes,
+            })
         return facilities
+
+    def _demo_asset(self, *, asset_code, defaults):
+        name = defaults["name"]
+        label = f"Demo — {name}"
+        if self.upgrading_demo:
+            Asset.objects.filter(asset_code=asset_code, name=name, category=defaults["category"],
+                                 facility=defaults["facility"]).update(name=label)
+        return self._registry_record(Asset, asset_code=asset_code, defaults={**defaults, "name": label})
 
     def _seed_assets(self, facilities, a_categories):
         """Idempotently seed RUET equipment and assets."""
         assets = {}
 
-        ac, _ = self._registry_record(Asset,
+        ac, _ = self._demo_asset(
             asset_code="RUET-AC-CSE-01",
             defaults={
                 "name": "Laboratory Air Conditioner (SE Lab)",
@@ -317,7 +307,7 @@ class Command(BaseCommand):
         )
         assets["ac"] = ac
 
-        proj, _ = self._registry_record(Asset,
+        proj, _ = self._demo_asset(
             asset_code="RUET-PROJ-ECE-01",
             defaults={
                 "name": "Seminar Room Projector",
@@ -331,7 +321,7 @@ class Command(BaseCommand):
         )
         assets["projector"] = proj
 
-        sw, _ = self._registry_record(Asset,
+        sw, _ = self._demo_asset(
             asset_code="RUET-SW-NET-01",
             defaults={
                 "name": "Network Core Switch (24-Port Gigabit)",
@@ -345,7 +335,7 @@ class Command(BaseCommand):
         )
         assets["switch"] = sw
 
-        pump, _ = self._registry_record(Asset,
+        pump, _ = self._demo_asset(
             asset_code="RUET-PUMP-SI-01",
             defaults={
                 "name": "Hall Water Pump #1",
@@ -359,7 +349,7 @@ class Command(BaseCommand):
         )
         assets["pump"] = pump
 
-        gen, _ = self._registry_record(Asset,
+        gen, _ = self._demo_asset(
             asset_code="RUET-GEN-SUB-01",
             defaults={
                 "name": "Standby Diesel Generator (500 kVA)",
@@ -372,6 +362,18 @@ class Command(BaseCommand):
             },
         )
         assets["generator"] = gen
+
+        for key, name, category, location in (
+            ("FAN", "Ceiling fan", "FAN", "RUET-HALL-AH"),
+            ("PC", "Laboratory computer", "COMPUTER", "RUET-CSE-LAB-HW"),
+            ("DISPLAY", "Lab monitor", "MONITOR", "RUET-CSE-LAB-HW"),
+            ("FILTER", "Drinking water filter", "FILTER", "RUET-CAFE"),
+            ("LIGHT", "Entrance light", "LIGHT", "RUET-AUD"),
+        ):
+            assets[key], _ = self._demo_asset(asset_code=f"RUET-{key}-01", defaults={
+                "name": name, "category": a_categories[category], "facility": facilities[location],
+                "status": Asset.Status.OPERATIONAL, "is_active": True,
+            })
 
         return assets
 
@@ -460,15 +462,23 @@ class Command(BaseCommand):
         request, created = MaintenanceRequest.objects.get_or_create(
             reference=reference, defaults={**defaults, "submission_key": marker}
         )
-        if request.submission_key != marker or request.title != defaults["title"]:
+        # Preserve descriptions and titles already submitted under the original seed.
+        legacy_titles = {
+            "1": "AC cooling failure in Software Engineering Lab",
+            "2": "Seminar projector bulb burned out in ECE Building",
+            "3": "Core switch port flap in Network and Systems Lab",
+            "4": "Water pump abnormal vibration in Shahid Shohidul Islam Hall",
+            "5": "Generator startup battery failure in Central Substation",
+        }
+        if request.submission_key != marker or request.title not in (defaults["title"], legacy_titles.get(key)):
             raise CommandError(f"Demo scenario {key} has an unexpected identity.")
         for field in ("requester", "facility", "asset", "category"):
-            if getattr(request, field + "_id") != defaults[field].pk:
+            if getattr(request, field + "_id") != getattr(defaults[field], "pk", None):
                 raise CommandError(f"Unrelated record occupies demo scenario {key}.")
         return request, created
 
     def _seed_scenarios(self, facilities, assets, m_categories, accounts):
-        """Idempotently seed 5 distinct maintenance lifecycle scenarios."""
+        """Seed independent examples without replaying existing repairs."""
         now = timezone.now()
         student = accounts["ruet_student"]
         coordinator = accounts["ruet_coordinator"]
@@ -480,13 +490,13 @@ class Command(BaseCommand):
         # -------------------------------------------------------------
         req1, _ = self._scenario(
             "1", defaults={
-                "title": "AC cooling failure in Software Engineering Lab",
+                "title": "Air conditioner stops cooling during a lab session",
                 "requester": student,
                 "facility": facilities["RUET-CSE-LAB-SE"],
                 "asset": assets["ac"],
                 "category": m_categories["HVAC"],
                 "requester_urgency": MaintenanceRequest.UrgencySuggestion.HIGH,
-                "description": "Room 304 temperature is exceeding 32C during 3rd-year lab session.",
+                "description": "The laboratory remains warm while the air conditioner is running.",
                 "status": MaintenanceRequest.Status.SUBMITTED,
                 "submitted_at": now - timedelta(hours=3),
             },
@@ -498,7 +508,7 @@ class Command(BaseCommand):
         # -------------------------------------------------------------
         req2, created = self._scenario(
             "2", defaults={
-                "title": "Seminar projector bulb burned out in ECE Building",
+                "title": "Projector lamp fails during a seminar",
                 "requester": student,
                 "facility": facilities["RUET-ECE"],
                 "asset": assets["projector"],
@@ -540,13 +550,13 @@ class Command(BaseCommand):
         # -------------------------------------------------------------
         req3, created = self._scenario(
             "3", defaults={
-                "title": "Core switch port flap in Network and Systems Lab",
+                "title": "Core switch loses its network connection",
                 "requester": student,
                 "facility": facilities["RUET-CSE-LAB-NET"],
                 "asset": assets["switch"],
                 "category": m_categories["NETWORKING"],
                 "requester_urgency": MaintenanceRequest.UrgencySuggestion.URGENT,
-                "description": "Intermittent packet loss to RUET central gateway from Lab 306.",
+                "description": "The lab loses its network connection intermittently.",
                 "status": MaintenanceRequest.Status.SUBMITTED,
                 "submitted_at": now - timedelta(days=2),
             },
@@ -586,7 +596,7 @@ class Command(BaseCommand):
         # -------------------------------------------------------------
         req4, created = self._scenario(
             "4", defaults={
-                "title": "Water pump abnormal vibration in Shahid Shohidul Islam Hall",
+                "title": "Hall water pump vibrates during use",
                 "requester": student,
                 "facility": facilities["RUET-HALL-SI"],
                 "asset": assets["pump"],
@@ -634,7 +644,7 @@ class Command(BaseCommand):
         # -------------------------------------------------------------
         req5, created = self._scenario(
             "5", defaults={
-                "title": "Generator startup battery failure in Central Substation",
+                "title": "Standby generator fails to start",
                 "requester": student,
                 "facility": facilities["RUET-SUBSTATION"],
                 "asset": assets["generator"],
@@ -682,6 +692,31 @@ class Command(BaseCommand):
             scenarios["reopened"] = wo5
         else:
             scenarios["reopened"] = getattr(req5, "work_order", None)
+
+        # A location-only repair and independent equipment jobs keep the examples reusable.
+        for key, title, location, equipment, category, target in (
+            ("6", "Water leaking beneath a hall washbasin", "RUET-HALL-AH", None, "PLUMBING", "closed"),
+            ("7", "Entrance light flickers", "RUET-AUD", assets["LIGHT"], "ELECTRICAL", "in_progress"),
+            ("8", "Ceiling fan makes a scraping sound", "RUET-HALL-AH", assets["FAN"], "ELECTRICAL", "on_hold"),
+        ):
+            issue, created = self._scenario(key, defaults={
+                "title": title, "description": title, "facility": facilities[location], "asset": equipment,
+                "category": m_categories[category], "requester": student,
+                "requester_urgency": MaintenanceRequest.UrgencySuggestion.NORMAL,
+            })
+            if created:
+                issue.approve(coordinator)
+                job = WorkOrder.objects.create(maintenance_request=issue, created_by=coordinator,
+                                               priority=WorkOrder.Priority.MEDIUM, due_at=now + timedelta(days=2))
+                job.assign(technician, coordinator)
+                job.start_work(technician)
+                if target == "on_hold":
+                    job.place_on_hold(technician, "Waiting for a replacement fan bearing.")
+                elif target == "closed":
+                    job.update_work_details(technician, diagnosis="Loose drain joint.", repair_action="Replaced the seal.")
+                    attempt = job.submit_resolution(technician, summary="Ran the tap and checked the dry joint.",
+                                                    evidence_file=ContentFile(SAMPLE_PNG_BYTES, name="washbasin.png"))
+                    job.verify_resolution(student, WorkOrderVerification.Outcome.FIXED, attempt_id=attempt.pk)
 
         return scenarios
 

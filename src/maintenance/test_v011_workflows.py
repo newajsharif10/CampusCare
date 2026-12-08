@@ -291,10 +291,10 @@ class CampusCareV011ReleaseIntegrationTests(WorkOrderTestBase):
         Requester, Facility Coordinator, Maintenance Technician, Administrator.
         """
         roles_to_test = [
-            (self.requester, "My Total Requests", "Needs Verification"),
-            (self.coordinator, "Pending Review", "Active Work Orders"),
+            (self.requester, "Total issues", "Needs your action"),
+            (self.coordinator, "Awaiting review", "Active repairs"),
             (self.technician, "Assigned", "In Progress"),
-            (self.administrator, "Total Requests", "Registered Facilities"),
+            (self.administrator, "Total issues", "Locations"),
         ]
 
         for user, metric_snippet1, metric_snippet2 in roles_to_test:
@@ -302,7 +302,7 @@ class CampusCareV011ReleaseIntegrationTests(WorkOrderTestBase):
             resp = self.client.get(reverse("dashboard"))
             self.assertEqual(resp.status_code, 200, f"Dashboard failed for {user.username}")
             content = resp.content.decode("utf-8")
-            self.assertIn(f"<p>{user.get_software_role_display()}</p>", content)
+            self.assertIn(f">{user.role_label} workspace</div>", content)
             self.assertIn(metric_snippet1, content)
             self.assertIn(metric_snippet2, content)
 

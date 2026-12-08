@@ -200,7 +200,7 @@ class ResponsibilityAccessTests(TestCase):
         )
         self.client.force_login(self.coordinator)
         response = self.client.get(reverse("accounts:profile"))
-        self.assertContains(response, "Facility Coordinator")
+        self.assertContains(response, "Coordinator")
         self.assertContains(response, self.scope.name)
 
     def test_requester_and_technician_cannot_manage_assignments(self):

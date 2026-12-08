@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Create Work Order | CampusCare{% endblock %}
+{% block title %}Create Repair | CampusCare{% endblock %}
 
 {% block content %}
 <div class="row justify-content-center">
@@ -8,7 +8,7 @@
         <header class="page-header">
             <div>
                 <div class="page-header__eyebrow">Separate authorization step</div>
-                <h1>Create Work Order</h1>
+                <h1>Create Repair</h1>
                 <p class="text-body-secondary mb-0">From approved request MR-{{ maintenance_request.reference }}</p>
             </div>
             <a class="btn btn-outline-secondary" href="{{ maintenance_request.get_absolute_url }}">Back to request</a>
@@ -19,8 +19,8 @@
             <h2 class="h5">Approved issue context</h2>
             <dl class="row mb-0">
                 <dt class="col-sm-4">Issue</dt><dd class="col-sm-8">{{ maintenance_request.title }}</dd>
-                <dt class="col-sm-4">Facility</dt><dd class="col-sm-8">{{ maintenance_request.facility }}</dd>
-                <dt class="col-sm-4">Asset</dt><dd class="col-sm-8">{{ maintenance_request.asset|default:"No registered Asset" }}</dd>
+                <dt class="col-sm-4">Location</dt><dd class="col-sm-8">{{ maintenance_request.facility }}</dd>
+                <dt class="col-sm-4">Equipment</dt><dd class="col-sm-8">{{ maintenance_request.asset|default:"No registered equipment" }}</dd>
                 <dt class="col-sm-4">Category</dt><dd class="col-sm-8">{{ maintenance_request.category }}</dd>
                 <dt class="col-sm-4">Requester urgency</dt><dd class="col-sm-8">{{ maintenance_request.get_requester_urgency_display }} <span class="text-body-secondary">(advisory only)</span></dd>
             </dl>
@@ -37,8 +37,8 @@
                     {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
                 </div>
             {% endfor %}
-            <p class="text-body-secondary">The Work Order will start Open. Technician assignment is a separate action.</p>
-            <button class="btn btn-primary align-self-start" type="submit">Create open Work Order</button>
+            <p class="text-body-secondary">The Repair will start Open. Technician assignment is a separate action.</p>
+            <button class="btn btn-primary align-self-start" type="submit">Create open Repair</button>
         </form>
     </div>
 </div>

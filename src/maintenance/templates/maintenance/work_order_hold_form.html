@@ -2,7 +2,7 @@
 {% block title %}Put Work On Hold | CampusCare{% endblock %}
 {% block content %}
 <div class="row justify-content-center"><div class="col-lg-7">
-    <header class="page-header"><div><div class="page-header__eyebrow">WO-{{ work_order.reference }}</div><h1>Put work on hold</h1><p>A meaningful delay reason is mandatory and becomes part of the Work Order history.</p></div></header>
+    <header class="page-header"><div><div class="page-header__eyebrow">WO-{{ work_order.reference }}</div><h1>Put work on hold</h1><p>A meaningful delay reason is mandatory and becomes part of the Repair history.</p></div></header>
     <div class="card card-body shadow-sm"><form method="post" novalidate>{% csrf_token %}{{ form.as_p }}<div class="d-flex gap-2"><button class="btn btn-warning" type="submit">Confirm on hold</button><a class="btn btn-outline-secondary" href="{{ work_order.get_absolute_url }}">Cancel</a></div></form></div>
 </div></div>
 {% endblock %}

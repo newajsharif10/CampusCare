@@ -106,6 +106,24 @@ class SeedRuetDemoCommandTests(TestCase):
         self.assertEqual(counts, (order.events.count(), WorkOrder.objects.count()))
         self.assertEqual(Path(self.credentials_path).read_bytes(), credentials)
 
+    def test_prior_demo_location_upgrade_preserves_ids_notes_and_history(self):
+        kwargs = dict(confirm=True, database="demo", output_credentials=self.credentials_path)
+        call_command("seed_ruet_demo", **kwargs)
+        facility = Facility.objects.get(code="RUET-ECE")
+        asset = Asset.objects.get(asset_code="RUET-PROJ-ECE-01")
+        order = WorkOrder.objects.get(maintenance_request__asset=asset)
+        Facility.objects.filter(pk=facility.pk).update(
+            name="ECE Building", parent=None, facility_type=Facility.FacilityType.ACADEMIC_BUILDING,
+            location_notes="Local access instructions",
+        )
+        call_command("seed_ruet_demo", **kwargs)
+        facility.refresh_from_db()
+        asset.refresh_from_db()
+        self.assertEqual(facility.parent.code, "RUET-CSE")
+        self.assertEqual(facility.location_notes, "Local access instructions")
+        self.assertEqual(asset.facility_id, facility.pk)
+        self.assertEqual(WorkOrder.objects.get(pk=order.pk).maintenance_request.asset_id, asset.pk)
+
     def test_scenario_identifier_collision_aborts_rerun(self):
         kwargs = dict(confirm=True, database="demo", output_credentials=self.credentials_path)
         call_command("seed_ruet_demo", **kwargs)
@@ -144,9 +162,13 @@ class SeedRuetDemoCommandTests(TestCase):
 
         # 1. Facilities
         expected_facilities = [
+            "RUET-HALL-SEL", "RUET-HALL-ZIA", "RUET-HALL-FAZ", "RUET-HALL-TIN",
+            "RUET-AUD", "RUET-CAFE", "RUET-MOSQUE",
             "RUET-CSE",
             "RUET-CSE-LAB-SE",
             "RUET-CSE-LAB-NET",
+            "RUET-CSE-LAB-HPCL", "RUET-CSE-LAB-PG", "RUET-CSE-LAB-OS",
+            "RUET-CSE-LAB-HW", "RUET-CSE-LAB-ACL", "RUET-CSE-LAB-MOBILE",
             "RUET-ECE",
             "RUET-HALL-SI",
             "RUET-HALL-AH",
@@ -161,10 +183,18 @@ class SeedRuetDemoCommandTests(TestCase):
                 f"Expected facility {code} was not created.",
             )
 
+        self.assertTrue(WorkOrder.objects.filter(status=WorkOrder.Status.CLOSED, maintenance_request__asset=None).exists())
+        self.assertTrue(WorkOrder.objects.filter(status=WorkOrder.Status.ON_HOLD).exists())
+
+        self.assertEqual(MaintenanceCategory.objects.filter(code__in=["BUILDING", "FURNITURE", "CLEANING", "OTHER"], is_active=True).exclude(description="").count(), 4)
         # Parent-child hierarchy
         se_lab = Facility.objects.get(code="RUET-CSE-LAB-SE")
         cse_bhaban = Facility.objects.get(code="RUET-CSE")
         self.assertEqual(se_lab.parent, cse_bhaban)
+        self.assertEqual(se_lab.name, "Software Lab (SW Lab)")
+        self.assertEqual(Facility.objects.get(code="RUET-ECE").parent_id, cse_bhaban.pk)
+        self.assertEqual(Facility.objects.filter(parent=cse_bhaban, facility_type="laboratory").count(), 8)
+        self.assertEqual(Asset.objects.filter(name__startswith="Demo — ").count(), 10)
 
         # 2. Assets
         expected_assets = [
@@ -199,7 +229,7 @@ class SeedRuetDemoCommandTests(TestCase):
         scope = ResponsibilityScope.objects.get(name="RUET Campus Facilities Scope")
         self.assertEqual(
             FacilityScopeBinding.objects.filter(responsibility_scope=scope, is_active=True).count(),
-            10,
+            len(expected_facilities),
         )
         self.assertTrue(
             ResponsibilityAssignment.objects.filter(
@@ -220,33 +250,33 @@ class SeedRuetDemoCommandTests(TestCase):
 
         # 5. Maintenance Scenarios
         # Scenario 1: Submitted
-        req1 = MaintenanceRequest.objects.get(title="AC cooling failure in Software Engineering Lab")
+        req1 = MaintenanceRequest.objects.get(title="Air conditioner stops cooling during a lab session")
         self.assertEqual(req1.status, MaintenanceRequest.Status.SUBMITTED)
         self.assertFalse(WorkOrder.objects.filter(maintenance_request=req1).exists())
 
         # Scenario 2: Assigned
-        req2 = MaintenanceRequest.objects.get(title="Seminar projector bulb burned out in ECE Building")
+        req2 = MaintenanceRequest.objects.get(title="Projector lamp fails during a seminar")
         self.assertEqual(req2.status, MaintenanceRequest.Status.APPROVED)
         wo2 = WorkOrder.objects.get(maintenance_request=req2)
         self.assertEqual(wo2.status, WorkOrder.Status.ASSIGNED)
         self.assertEqual(wo2.assigned_technician, tech)
 
         # Scenario 3: In Progress
-        req3 = MaintenanceRequest.objects.get(title="Core switch port flap in Network and Systems Lab")
+        req3 = MaintenanceRequest.objects.get(title="Core switch loses its network connection")
         wo3 = WorkOrder.objects.get(maintenance_request=req3)
         self.assertEqual(wo3.status, WorkOrder.Status.IN_PROGRESS)
         self.assertIsNotNone(wo3.started_at)
         self.assertTrue(wo3.maintenance_notes.exists())
 
         # Scenario 4: Verification Pending
-        req4 = MaintenanceRequest.objects.get(title="Water pump abnormal vibration in Shahid Shohidul Islam Hall")
+        req4 = MaintenanceRequest.objects.get(title="Hall water pump vibrates during use")
         wo4 = WorkOrder.objects.get(maintenance_request=req4)
         self.assertEqual(wo4.status, WorkOrder.Status.VERIFICATION_PENDING)
         self.assertEqual(wo4.resolution_attempts.count(), 1)
         self.assertTrue(wo4.resolution_attempts.first().evidence.exists())
 
         # Scenario 5: Reopened
-        req5 = MaintenanceRequest.objects.get(title="Generator startup battery failure in Central Substation")
+        req5 = MaintenanceRequest.objects.get(title="Standby generator fails to start")
         wo5 = WorkOrder.objects.get(maintenance_request=req5)
         self.assertEqual(wo5.status, WorkOrder.Status.REOPENED)
         self.assertEqual(wo5.reopen_count, 1)

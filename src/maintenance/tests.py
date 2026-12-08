@@ -282,7 +282,7 @@ class RequesterSubmissionAndIsolationTests(MaintenanceTestBase):
             self.valid_submission_data(asset=self.other_asset.pk),
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "does not belong to the selected Facility")
+        self.assertContains(response, "Choose equipment at the selected location.")
         self.assertFalse(MaintenanceRequest.objects.exists())
 
     def test_inactive_master_data_is_not_selectable(self):
@@ -301,12 +301,13 @@ class RequesterSubmissionAndIsolationTests(MaintenanceTestBase):
         self.assertFalse(MaintenanceRequest.objects.exists())
 
     def test_duplicate_asset_warning_requires_explicit_confirmation_but_does_not_block(self):
-        self.make_request(asset=self.asset)
+        existing = self.make_request(asset=self.asset)
         self.client.force_login(self.requester)
         url = reverse("maintenance:request-create")
         response = self.client.post(url, self.valid_submission_data(asset=self.asset.pk))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "already has an active Maintenance Request")
+        self.assertContains(response, "An active issue already exists for this equipment.")
+        self.assertContains(response, existing.get_absolute_url())
         self.assertEqual(MaintenanceRequest.objects.count(), 1)
         response = self.client.post(
             url,
@@ -314,6 +315,16 @@ class RequesterSubmissionAndIsolationTests(MaintenanceTestBase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(MaintenanceRequest.objects.count(), 2)
+
+    def test_duplicate_warning_keeps_other_requester_record_private(self):
+        existing = self.make_request(asset=self.asset, requester=self.other_requester)
+        self.client.force_login(self.requester)
+        response = self.client.post(
+            reverse("maintenance:request-create"), self.valid_submission_data(asset=self.asset.pk)
+        )
+        self.assertContains(response, "An active issue already exists for this equipment.")
+        self.assertNotContains(response, existing.get_absolute_url())
+        self.assertNotContains(response, "View your existing request")
 
     def test_valid_evidence_records_uploader_parent_and_safe_storage_name(self):
         self.client.force_login(self.requester)

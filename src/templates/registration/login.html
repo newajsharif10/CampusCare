@@ -1,12 +1,10 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}{% if active_tab == "register" %}Create account{% else %}Sign in{% endif %} | CampusCare{% endblock %}
 {% block content %}
-<div class="auth-shell">
+<div class="auth-shell auth-layout">
+    <aside class="auth-intro"><p class="page-header__eyebrow">RUET campus maintenance</p><h2>{% if active_tab == "register" %}Report your first campus issue.{% else %}Welcome back.{% endif %}</h2><p>{% if active_tab == "register" %}A requester account lets you report a problem and check the repair.{% else %}Sign in to see your issues, repairs and next actions.{% endif %}</p></aside>
     <section class="card auth-card">
-        <header class="auth-card__header">
-            <div class="auth-card__brand"><span class="brand-mark" aria-hidden="true">C</span><span>CampusCare</span></div>
-            <p>Facility maintenance and accountability</p>
-        </header>
         <div class="auth-card__body">
             <nav class="auth-tabs" aria-label="Authentication options">
                 <a class="{% if active_tab != 'register' %}active{% endif %}" {% if active_tab != 'register' %}aria-current="page"{% endif %} href="{% url 'login' %}">Sign in</a>
@@ -28,6 +26,7 @@
                         </div>
                         {% endfor %}
                     </div>
+                    <label class="password-toggle"><input type="checkbox" data-show-password> Show passwords</label>
                     <button class="btn btn-primary w-100 mt-4" type="submit">Create requester account</button>
                 </form>
             {% else %}
@@ -37,9 +36,10 @@
                 {% if next and user.is_authenticated %}<div class="alert alert-warning" role="alert">Your account cannot access that page.</div>{% endif %}
                 <form method="post" novalidate>{% csrf_token %}<input type="hidden" name="next" value="{{ next }}">
                     <div class="auth-fields">
-                        <div class="mb-3"><label class="form-label" for="{{ form.username.id_for_label }}">Username</label>{{ form.username }}</div>
-                        <div class="mb-3"><label class="form-label" for="{{ form.password.id_for_label }}">Password</label>{{ form.password }}</div>
+                        <div class="mb-3"><label class="form-label" for="{{ form.username.id_for_label }}">Username</label>{{ form.username }}{{ form.username.errors }}</div>
+                        <div class="mb-3"><label class="form-label" for="{{ form.password.id_for_label }}">Password</label>{{ form.password }}{{ form.password.errors }}</div>
                     </div>
+                    <label class="password-toggle"><input type="checkbox" data-show-password> Show password</label>
                     <button class="btn btn-primary w-100" type="submit">Sign in</button>
                 </form>
             {% endif %}
@@ -47,3 +47,5 @@
     </section>
 </div>
 {% endblock %}
+
+{% block extra_js %}<script src="{% static 'js/password-visibility.js' %}"></script>{% endblock %}

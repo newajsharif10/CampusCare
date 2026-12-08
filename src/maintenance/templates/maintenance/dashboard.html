@@ -1,249 +1,32 @@
 {% extends "base.html" %}
-
-{% block title %}Dashboard | CampusCare{% endblock %}
-
+{% load maintenance_status %}
+{% block title %}Dashboard · CampusCare{% endblock %}
 {% block content %}
-<header class="page-header dashboard-header">
-    <div>
-        <h1>Good to see you, {{ user.first_name|default:user.username }}</h1>
-        <p>{{ role_title }}</p>
-    </div>
-    {% if user.software_role == "requester" %}
-        <a class="btn btn-primary" href="{% url 'maintenance:request-create' %}">Report an issue</a>
-    {% endif %}
-</header>
-
-<div class="row row-cols-1 row-cols-sm-2 row-cols-lg-4 g-3 mb-4">
-    {% for card in cards %}
-        <div class="col">
-            {% if card.url %}<a class="card card-body metric-card text-decoration-none h-100" href="{{ card.url }}">{% else %}<div class="card card-body metric-card h-100">{% endif %}
-                <span class="metric-card__label">{{ card.label }}</span>
-                <strong class="metric-card__value" data-dashboard-metric="{{ card.label|slugify }}">{{ card.count }}</strong>
-                {% if card.description %}<small class="metric-card__description">{{ card.description }}</small>{% endif %}
-            {% if card.url %}</a>{% else %}</div>{% endif %}
-        </div>
-    {% empty %}
-        <div class="col-12"><p class="text-body-secondary mb-0">No dashboard metrics are available for your role.</p></div>
-    {% endfor %}
-</div>
-
-{# 1. REQUESTER QUEUE: Direct verification queue #}
+<header class="page-header"><div><div class="page-header__eyebrow">{{ role_title }} workspace</div>
+<h1>{% if user.software_role == "requester" %}My campus issues{% elif user.software_role == "facility_coordinator" %}Issue coordination{% elif user.software_role == "maintenance_technician" %}My repair desk{% else %}Campus overview{% endif %}</h1></div>
+{% if user.software_role == "requester" %}<a class="btn btn-primary" href="{% url 'maintenance:request-create' %}">Report an issue</a>{% endif %}</header>
+<div class="overview-metrics">{% for card in cards %}<a href="{{ card.url }}" class="overview-metric"><span>{{ card.label }}</span><strong>{{ card.count }}</strong><small>{{ card.description }}</small></a>{% endfor %}</div>
 {% if user.software_role == "requester" %}
-<section class="dashboard-section mb-4" id="needs-verification">
-    <div class="section-heading">
-        <h2>Needs verification</h2>
-        {% if action_work_orders %}<span class="badge text-bg-warning">{{ action_work_orders|length }} awaiting decision</span>{% endif %}
-    </div>
-    {% if action_work_orders %}
-    <div class="card shadow-sm border-0">
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th scope="col">Work Order</th>
-                        <th scope="col">Issue</th>
-                        <th scope="col">Facility</th>
-                        <th scope="col">Technician</th>
-                        <th scope="col" class="text-end">Action</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for work_order in action_work_orders %}
-                    <tr>
-                        <td><strong>WO-{{ work_order.reference }}</strong></td>
-                        <td>{{ work_order.maintenance_request.title }}</td>
-                        <td>{{ work_order.maintenance_request.facility.name }}</td>
-                        <td>{{ work_order.assigned_technician.username|default:"Assigned Technician" }}</td>
-                        <td class="text-end">
-                            <a class="btn btn-sm btn-primary" href="{% url 'maintenance:work-order-verify' work_order.reference %}">Review resolution</a>
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-    {% else %}
-    <p class="text-body-secondary mb-0">No Work Orders require your verification.</p>
-    {% endif %}
-</section>
+<section class="dashboard-section"><div class="section-heading"><h2>Needs your attention</h2></div>
+{% include "maintenance/dashboard_jobs.html" with jobs=action_work_orders mode="verify" empty="You’re up to date. Repairs ready for your check will appear here." %}</section>
+<section class="dashboard-section"><div class="section-heading"><h2>Active issues</h2><a href="{% url 'maintenance:request-list' %}?status=active">View all</a></div>
+{% include "maintenance/dashboard_issues.html" with issues=active_issues empty="Your other open issues will appear here." action="View issue" %}</section>
+{% elif user.software_role == "facility_coordinator" %}
+<section class="dashboard-section"><div class="section-heading"><h2>Review &amp; assignment</h2><span>{{ metrics.pending_review }} pending</span></div>
+{% include "maintenance/dashboard_issues.html" with issues=pending_requests action="Review & assign" empty="The review queue is clear." %}</section>
+<section class="dashboard-section"><div class="section-heading"><h2>Repair progress</h2><a href="{% url 'maintenance:request-list' %}?status=underway">Active repairs</a></div>
+{% include "maintenance/dashboard_jobs.html" with jobs=attention_repairs mode="issue" empty="No outstanding repairs in your locations." %}</section>
+<nav class="management-links" aria-label="Browse your locations"><a href="{% url 'facilities:facility-list' %}">Browse locations</a><a href="{% url 'facilities:asset-list' %}">Find equipment</a></nav>
+{% elif user.software_role == "maintenance_technician" %}
+<section class="dashboard-section"><div class="section-heading"><h2>Jobs to work on</h2><a href="{% url 'maintenance:work-order-list' %}">My jobs</a></div>
+{% include "maintenance/dashboard_jobs.html" with jobs=technician_work_queue mode="jobs" empty="You have no jobs ready for work." %}</section>
+<section class="dashboard-section"><div class="section-heading"><h2>Waiting for requester verification</h2></div>
+{% include "maintenance/dashboard_jobs.html" with jobs=waiting_jobs empty="No repairs are waiting for a check." %}</section>
+{% else %}
+<nav class="management-links" aria-label="Campus management"><a href="{% url 'accounts:user-list' %}">Manage users</a><a href="{% url 'accounts:responsibility-list' %}">Staff assignments</a><a href="{% url 'facilities:binding-list' %}">Location coverage</a><a href="{% url 'facilities:category-list' %}">Equipment categories</a><a href="{% url 'maintenance:category-list' %}">Issue categories</a></nav>
+<section class="dashboard-section"><div class="section-heading"><h2>Recent campus repairs</h2></div>{% include "maintenance/dashboard_jobs.html" with jobs=recent_activity mode="issue" empty="No repairs recorded yet." %}</section>
 {% endif %}
-
-{# 2. FACILITY COORDINATOR QUEUE: Incoming requests requiring approval & assignment #}
-{% if user.software_role == "facility_coordinator" %}
-<section class="dashboard-section mb-4" id="pending-requests">
-    <div class="section-heading">
-        <h2>Incoming Requests Awaiting Review &amp; Assignment</h2>
-        {% if pending_requests %}<span class="badge text-bg-primary">{{ metrics.pending_review }} pending</span>{% endif %}
-    </div>
-    {% if pending_requests %}
-    <div class="card shadow-sm border-0">
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th scope="col">Reference</th>
-                        <th scope="col">Title</th>
-                        <th scope="col">Facility</th>
-                        <th scope="col">Requester</th>
-                        <th scope="col">Submitted</th>
-                        <th scope="col" class="text-end">Action</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for req in pending_requests %}
-                    <tr>
-                        <td><a href="{% url 'maintenance:request-detail' req.reference %}"><strong>MR-{{ req.reference }}</strong></a></td>
-                        <td>{{ req.title }}</td>
-                        <td>{{ req.facility.name }}</td>
-                        <td>{{ req.requester.username }}</td>
-                        <td><span class="text-body-secondary small">{{ req.submitted_at|date:"M j, H:i" }}</span></td>
-                        <td class="text-end">
-                            <a class="btn btn-sm btn-primary" href="{% url 'maintenance:request-detail' req.reference %}">Review &amp; Assign</a>
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-    {% else %}
-    <p class="text-body-secondary mb-0">No incoming requests pending review.</p>
-    {% endif %}
-</section>
-{% endif %}
-
-{# 3. MAINTENANCE TECHNICIAN QUEUE: My assigned work queue #}
-{% if user.software_role == "maintenance_technician" %}
-<section class="dashboard-section mb-4" id="technician-work-queue">
-    <div class="section-heading">
-        <h2>My Assigned Work Queue</h2>
-        {% if technician_work_queue %}<span class="badge text-bg-primary">{{ metrics.technician_backlog }} active</span>{% endif %}
-    </div>
-    {% if technician_work_queue %}
-    <div class="card shadow-sm border-0">
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th scope="col">Work Order</th>
-                        <th scope="col">Issue</th>
-                        <th scope="col">Facility</th>
-                        <th scope="col">Priority</th>
-                        <th scope="col">Status</th>
-                        <th scope="col">Due Date</th>
-                        <th scope="col" class="text-end">Action</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for wo in technician_work_queue %}
-                    <tr>
-                        <td><a href="{{ wo.get_absolute_url }}"><strong>WO-{{ wo.reference }}</strong></a></td>
-                        <td>{{ wo.maintenance_request.title }}</td>
-                        <td>{{ wo.maintenance_request.facility.name }}</td>
-                        <td><span class="badge text-bg-secondary">{{ wo.get_priority_display }}</span></td>
-                        <td>
-                            {% if wo.status == "assigned" %}
-                                <span class="badge text-bg-info">Assigned</span>
-                            {% elif wo.status == "in_progress" %}
-                                <span class="badge text-bg-primary">In Progress</span>
-                            {% elif wo.status == "on_hold" %}
-                                <span class="badge text-bg-warning">On Hold</span>
-                            {% elif wo.status == "reopened" %}
-                                <span class="badge text-bg-danger">Reopened</span>
-                            {% else %}
-                                <span class="badge text-bg-secondary">{{ wo.get_status_display }}</span>
-                            {% endif %}
-                            {% if wo.is_overdue %}<span class="badge text-bg-danger ms-1">Overdue</span>{% endif %}
-                        </td>
-                        <td><span class="small {% if wo.is_overdue %}text-danger fw-bold{% else %}text-body-secondary{% endif %}">{{ wo.due_at|date:"M j, H:i" }}</span></td>
-                        <td class="text-end">
-                            <a class="btn btn-sm btn-outline-primary" href="{{ wo.get_absolute_url }}">Open Work Order</a>
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-    {% else %}
-    <p class="text-body-secondary mb-0">No assigned work orders in your active queue.</p>
-    {% endif %}
-</section>
-{% endif %}
-
-{# 4. ADMINISTRATOR QUEUE: Recent campus maintenance activity #}
-{% if user.software_role == "administrator" %}
-<section class="dashboard-section mb-4" id="recent-activity">
-    <div class="section-heading">
-        <h2>Recent Campus Maintenance Activity</h2>
-        <a class="btn btn-sm btn-outline-secondary" href="{% url 'maintenance:work-order-list' %}">All Work Orders</a>
-    </div>
-    {% if recent_activity %}
-    <div class="card shadow-sm border-0">
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th scope="col">Work Order</th>
-                        <th scope="col">Issue</th>
-                        <th scope="col">Facility</th>
-                        <th scope="col">Technician</th>
-                        <th scope="col">Status</th>
-                        <th scope="col">Last Updated</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for wo in recent_activity %}
-                    <tr>
-                        <td><a href="{{ wo.get_absolute_url }}"><strong>WO-{{ wo.reference }}</strong></a></td>
-                        <td>{{ wo.maintenance_request.title }}</td>
-                        <td>{{ wo.maintenance_request.facility.name }}</td>
-                        <td>{{ wo.assigned_technician.username|default:"Unassigned" }}</td>
-                        <td>
-                            <span class="badge {% if wo.status == 'closed' %}text-bg-success{% elif wo.status == 'reopened' %}text-bg-danger{% elif wo.status == 'in_progress' %}text-bg-primary{% else %}text-bg-secondary{% endif %}">
-                                {{ wo.get_status_display }}
-                            </span>
-                        </td>
-                        <td><span class="text-body-secondary small">{{ wo.updated_at|date:"M j, H:i" }}</span></td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-    {% else %}
-    <p class="text-body-secondary mb-0">No recent maintenance activity.</p>
-    {% endif %}
-</section>
-{% endif %}
-
-<div class="row g-4 dashboard-overview">
-    {% if show_request_summary %}
-    <div class="col-lg-6">
-        <section class="dashboard-section h-100">
-            <div class="section-heading"><h2>Request status</h2><a href="{% url 'maintenance:request-list' %}">View requests</a></div>
-            <div class="status-list">{% for item in request_status_counts %}<div><span>{{ item.label }}</span><strong>{{ item.count }}</strong></div>{% endfor %}</div>
-        </section>
-    </div>
-    {% endif %}
-    <div class="{% if show_request_summary %}col-lg-6{% else %}col-12{% endif %}" id="work-order-summary">
-        <section class="dashboard-section h-100">
-            <div class="section-heading"><h2>Work Order status</h2>{% if user.software_role != "requester" %}<a href="{% url 'maintenance:work-order-list' %}">View work</a>{% endif %}</div>
-            <div class="status-list">{% for item in work_order_status_counts %}<div><span>{{ item.label }}</span><strong>{{ item.count }}</strong></div>{% endfor %}</div>
-        </section>
-    </div>
-</div>
-
-<section class="dashboard-section mt-4" id="recent-completed">
-    <div class="section-heading"><h2>Recently completed</h2></div>
-    <div class="activity-list">
-        {% for work_order in recent_completed %}
-            <a class="activity-row activity-row--link" href="{% if user.software_role == 'requester' %}{% url 'maintenance:work-order-history' work_order.reference %}{% else %}{{ work_order.get_absolute_url }}{% endif %}">
-                <div><strong>{{ work_order.maintenance_request.title }}</strong><small>{{ work_order.maintenance_request.facility }} · Updated {{ work_order.updated_at|date:"M j, Y H:i" }}</small></div>
-                <span class="badge text-bg-success">Closed</span>
-            </a>
-        {% empty %}<p class="text-body-secondary mb-0">No recently completed work.</p>{% endfor %}
-    </div>
-</section>
+<section class="dashboard-section"><div class="section-heading"><h2>Recently completed</h2></div>
+{% include "maintenance/dashboard_jobs.html" with jobs=recent_completed mode="completed" empty="Confirmed repairs will appear here." %}</section>
+<details class="dashboard-section guide-panel"><summary>How issues move through CampusCare</summary>{% workflow %}<a href="{% url 'help' %}">Open Help &amp; guide</a></details>
 {% endblock %}

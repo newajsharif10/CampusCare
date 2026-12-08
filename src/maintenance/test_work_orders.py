@@ -431,11 +431,11 @@ class WorkOrderCreationViewTests(WorkOrderTestBase):
         maintenance_request = self.approve_request()
         self.client.force_login(self.coordinator)
         response = self.client.get(maintenance_request.get_absolute_url())
-        self.assertContains(response, "Create Work Order")
+        self.assertContains(response, reverse("maintenance:work-order-create", args=[maintenance_request.reference]))
         work_order = self.create_work_order(maintenance_request)
         response = self.client.get(maintenance_request.get_absolute_url())
-        self.assertContains(response, f"WO-{work_order.reference}")
-        self.assertNotContains(response, ">Create Work Order<")
+        self.assertContains(response, work_order.get_absolute_url())
+        self.assertNotContains(response, reverse("maintenance:work-order-create", args=[maintenance_request.reference]))
 
 
 class TechnicianEligibilityAndAssignmentTests(WorkOrderTestBase):
@@ -616,6 +616,21 @@ class TechnicianEligibilityAndAssignmentTests(WorkOrderTestBase):
 
 
 class WorkOrderRoleVisibilityAndRegressionTests(WorkOrderTestBase):
+    def test_displayed_references_find_the_correct_authorized_record(self):
+        order = self.create_work_order()
+        other = self.create_work_order()
+        self.client.force_login(self.coordinator)
+        report = order.maintenance_request
+        for route, query, expected, excluded in (
+            ("maintenance:request-list", f"MR-{str(report.reference)[:8]}", report, other.maintenance_request),
+            ("maintenance:work-order-list", f"WO-{str(order.reference)[:8]}", order, other),
+            ("maintenance:work-order-list", f"mr-{report.reference}", order, other),
+        ):
+            with self.subTest(route=route, query=query):
+                response = self.client.get(reverse(route), {"q": query})
+                self.assertContains(response, expected.get_absolute_url())
+                self.assertNotContains(response, excluded.get_absolute_url())
+
     def test_technician_sees_only_own_current_scope_assigned_work(self):
         own = self.create_work_order()
         own.assign(self.technician, self.coordinator)

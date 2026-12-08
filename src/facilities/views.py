@@ -22,6 +22,7 @@ from .permissions import (
     assets_visible_to,
     can_manage_facility_registry,
     facilities_visible_to,
+    visible_location_paths,
 )
 
 
@@ -59,13 +60,10 @@ class FacilityListView(LoginRequiredMixin, ListView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        visible_parent_ids = set(
-            facilities_visible_to(self.request.user).values_list("pk", flat=True)
-        )
+        paths = visible_location_paths(facilities_visible_to(self.request.user))
         for facility in context["facilities"]:
-            facility.display_parent = (
-                facility.parent if facility.parent_id in visible_parent_ids else None
-            )
+            facility.parent_path = paths.get(facility.parent_id, "")
+        context["facilities"] = sorted(context["facilities"], key=lambda row: (row.parent_path.casefold(), row.name.casefold()))
         context["facility_types"] = Facility.FacilityType.choices
         context["can_manage"] = can_manage_facility_registry(self.request.user)
         return context
@@ -83,6 +81,7 @@ class FacilityDetailView(LoginRequiredMixin, DetailView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         visible_facilities = facilities_visible_to(self.request.user)
+        context["location_path"] = visible_location_paths(visible_facilities).get(self.object.pk)
         context["visible_parent"] = (
             self.object.parent
             if self.object.parent_id
@@ -108,10 +107,10 @@ class FacilityCreateView(
     model = Facility
     form_class = FacilityForm
     template_name = "facilities/model_form.html"
-    page_title = "Create facility"
+    page_title = "Add location"
 
     def form_valid(self, form):
-        messages.success(self.request, "Facility created.")
+        messages.success(self.request, "Location created.")
         return super().form_valid(form)
 
 
@@ -125,10 +124,10 @@ class FacilityUpdateView(
     slug_field = "code"
     slug_url_kwarg = "code"
     template_name = "facilities/model_form.html"
-    page_title = "Edit facility"
+    page_title = "Edit location"
 
     def form_valid(self, form):
-        messages.success(self.request, "Facility updated.")
+        messages.success(self.request, "Location updated.")
         return super().form_valid(form)
 
 
@@ -138,10 +137,10 @@ class FacilityToggleActiveView(FacilityAdministratorRequiredMixin, View):
         try:
             if facility.is_active:
                 facility.deactivate()
-                messages.success(request, "Facility deactivated.")
+                messages.success(request, "Location deactivated.")
             else:
                 facility.activate()
-                messages.success(request, "Facility activated.")
+                messages.success(request, "Location activated.")
         except ValidationError as error:
             messages.error(request, validation_message(error))
         return redirect(facility)
@@ -183,6 +182,9 @@ class AssetListView(LoginRequiredMixin, ListView):
             assets__in=visible_assets
         ).distinct()
         context["facility_options"] = facilities_visible_to(self.request.user)
+        paths = visible_location_paths(context["facility_options"])
+        for asset in context["assets"]:
+            asset.location_path = paths.get(asset.facility_id, asset.facility.name)
         context["asset_statuses"] = Asset.Status.choices
         context["can_manage"] = can_manage_facility_registry(self.request.user)
         return context
@@ -210,6 +212,7 @@ class AssetDetailView(LoginRequiredMixin, DetailView):
         context["show_internal"] = (
             self.request.user.software_role != self.request.user.SoftwareRole.REQUESTER
         )
+        context["location_path"] = visible_location_paths(facilities_visible_to(self.request.user)).get(self.object.facility_id)
         context["qr_target"] = self.request.build_absolute_uri(
             self.object.get_absolute_url()
         )
@@ -271,10 +274,10 @@ class AssetCreateView(
     model = Asset
     form_class = AssetForm
     template_name = "facilities/model_form.html"
-    page_title = "Register asset"
+    page_title = "Add equipment"
 
     def form_valid(self, form):
-        messages.success(self.request, "Asset registered.")
+        messages.success(self.request, "Equipment registered.")
         return super().form_valid(form)
 
 
@@ -288,10 +291,10 @@ class AssetUpdateView(
     slug_field = "asset_code"
     slug_url_kwarg = "asset_code"
     template_name = "facilities/model_form.html"
-    page_title = "Edit asset"
+    page_title = "Edit equipment"
 
     def form_valid(self, form):
-        messages.success(self.request, "Asset updated.")
+        messages.success(self.request, "Equipment updated.")
         return super().form_valid(form)
 
 
@@ -301,10 +304,10 @@ class AssetToggleActiveView(FacilityAdministratorRequiredMixin, View):
         try:
             if asset.is_active:
                 asset.deactivate()
-                messages.success(request, "Asset deactivated.")
+                messages.success(request, "Equipment deactivated.")
             else:
                 asset.activate()
-                messages.success(request, "Asset activated.")
+                messages.success(request, "Equipment activated.")
         except ValidationError as error:
             messages.error(request, validation_message(error))
         return redirect(asset)
@@ -324,11 +327,11 @@ class AssetCategoryCreateView(
     model = AssetCategory
     form_class = AssetCategoryForm
     template_name = "facilities/model_form.html"
-    page_title = "Create asset category"
+    page_title = "Add equipment category"
     success_url = reverse_lazy("facilities:category-list")
 
     def form_valid(self, form):
-        messages.success(self.request, "Asset category created.")
+        messages.success(self.request, "Equipment category created.")
         return super().form_valid(form)
 
 
@@ -340,11 +343,11 @@ class AssetCategoryUpdateView(
     model = AssetCategory
     form_class = AssetCategoryForm
     template_name = "facilities/model_form.html"
-    page_title = "Edit asset category"
+    page_title = "Edit equipment category"
     success_url = reverse_lazy("facilities:category-list")
 
     def form_valid(self, form):
-        messages.success(self.request, "Asset category updated.")
+        messages.success(self.request, "Equipment category updated.")
         return super().form_valid(form)
 
 
@@ -354,7 +357,7 @@ class AssetCategoryToggleActiveView(FacilityAdministratorRequiredMixin, View):
         category.is_active = not category.is_active
         try:
             category.save()
-            messages.success(request, "Asset category status updated.")
+            messages.success(request, "Equipment category status updated.")
         except ValidationError as error:
             messages.error(request, validation_message(error))
         return redirect("facilities:category-list")
@@ -379,11 +382,11 @@ class FacilityScopeBindingCreateView(
     model = FacilityScopeBinding
     form_class = FacilityScopeBindingForm
     template_name = "facilities/model_form.html"
-    page_title = "Bind responsibility scope to facility"
+    page_title = "Add location coverage"
     success_url = reverse_lazy("facilities:binding-list")
 
     def form_valid(self, form):
-        messages.success(self.request, "Facility scope binding created.")
+        messages.success(self.request, "Location coverage added.")
         return super().form_valid(form)
 
 
@@ -395,5 +398,5 @@ class FacilityScopeBindingDeactivateView(
         binding = get_object_or_404(FacilityScopeBinding, pk=pk)
         if binding.is_active:
             binding.deactivate()
-            messages.success(request, "Facility scope binding deactivated.")
+            messages.success(request, "Location coverage deactivated.")
         return redirect("facilities:binding-list")
